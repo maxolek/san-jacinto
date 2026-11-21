@@ -5,14 +5,14 @@ DEV and Prod, rebuilds, local patches, share a version):
 
     engine_key = sha256(binary)[:24] + "+" + (sha256(net)[:24] | "nonet")
 
-Tomahawk bundles its selected NNUE net next to the executable and loads that
-fixed file, so the same binary with another net is another engine. Stockfish's
-`EvalFile` is handled as a runtime-selected network.
+Tomahawk bundles its selected NNUE net in an `nnue/` folder beside the
+executable and loads that fixed file, so the same binary with another net is
+another engine. Stockfish's `EvalFile` is handled as a runtime-selected network.
 
-How the build was made is recorded in a sidecar written next to the binary when
-it is built (`<exe>.build.json`: git commit, branch, dirty flag and diff hash,
-build type, compiler and flags from CMakeCache.txt). release.py writes it; for
-binaries built by hand:
+How the build was made is recorded in a sidecar in a `build_info/` folder beside
+the binary (`build_info/<exe>.build.json`: git commit, branch, dirty flag and
+diff hash, build type, compiler and flags from CMakeCache.txt). release.py writes
+it; for binaries built by hand:
 
     python -m data.etl.provenance stamp <exe> --source ../tomahawk --build-type DEV [--build-dir ../tomahawk/build_dev]
     python -m data.etl.provenance show <exe>
@@ -53,6 +53,11 @@ def engine_key(binary_sha256, net_sha256=None):
 
 
 def build_info_path(exe):
+    exe = Path(os.path.abspath(exe))
+    return exe.parent / "build_info" / f"{exe.name}.build.json"
+
+
+def _legacy_build_info_path(exe):
     return Path(f"{os.path.abspath(exe)}.build.json")
 
 
@@ -104,7 +109,7 @@ def cmake_info(build_dir):
 
 
 def write_build_info(exe, source_dir, build_type=None, build_dir=None, version=None):
-    """Record how `exe` was built in <exe>.build.json; returns the record."""
+    """Record how `exe` was built in its sibling build_info/ folder."""
     record = dict(
         binary_sha256=sha256_file(exe),
         built_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -114,23 +119,28 @@ def write_build_info(exe, source_dir, build_type=None, build_dir=None, version=N
         git=git_info(source_dir),
         cmake=cmake_info(build_dir),
     )
-    build_info_path(exe).write_text(json.dumps(record, indent=2), encoding="utf-8")
+    path = build_info_path(exe)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record, indent=2), encoding="utf-8")
     return record
 
 
 def read_build_info(exe, binary_sha256=None):
     """The sidecar, if it belongs to this exact binary (else None)."""
-    path = build_info_path(exe)
-    if not path.is_file():
-        return None
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if record.get("binary_sha256") != (binary_sha256 or sha256_file(exe)):
-        print(f"[PROVENANCE] ignoring {path.name}: it describes an earlier build of this file")
-        return None
-    return record
+    paths = (build_info_path(exe), _legacy_build_info_path(exe))
+    expected_hash = binary_sha256 or sha256_file(exe)
+    for path in paths:
+        if not path.is_file():
+            continue
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if record.get("binary_sha256") != expected_hash:
+            print(f"[PROVENANCE] ignoring {path.name}: it describes an earlier build of this file")
+            continue
+        return record
+    return None
 
 
 def _net_file(options, exe):
@@ -143,8 +153,17 @@ def _net_file(options, exe):
 
 
 def _bundled_net_file(exe):
-    path = Path(exe).with_suffix(".nnue.bin")
-    return path if path.is_file() else None
+    exe = Path(exe)
+    if exe.suffix.lower() == ".exe":
+        bundle_name = exe.stem
+        legacy_path = exe.with_suffix(".nnue.bin")
+    else:
+        bundle_name = exe.name
+        legacy_path = Path(f"{exe}.nnue.bin")
+    for path in (exe.parent / "nnue" / f"{bundle_name}.nnue.bin", legacy_path):
+        if path.is_file():
+            return path
+    return None
 
 
 def engine_provenance(exe, meta=None):
@@ -259,7 +278,7 @@ def locate_engine(row, candidates=()):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Engine build provenance")
     sub = parser.add_subparsers(dest="command", required=True)
-    stamp = sub.add_parser("stamp", help="record how a binary was built (<exe>.build.json)")
+    stamp = sub.add_parser("stamp", help="record build provenance in build_info/ beside the binary")
     stamp.add_argument("exe")
     stamp.add_argument("--source", required=True, help="engine source checkout it was built from")
     stamp.add_argument("--build-type")

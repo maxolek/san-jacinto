@@ -1,22 +1,34 @@
 #!/usr/bin/env python3
+"""Verify perft counts; use --fen to recursively localize a single-position mismatch.
+
+Example:
+    python -m tests.perft --engine ../tomahawk/engines/dev/engine.exe --fen "<FEN>" --depth 5
+"""
 import argparse
+import os
+import platform
+import re
+import sqlite3
 import subprocess
 import sys
-import os
 import time
-import sqlite3
-from pathlib import Path
-from data import etl
 from datetime import datetime, timezone
-import platform
+from pathlib import Path
+
+from data import etl
 
 system = platform.system()
 
 # paths
 TESTS_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = TESTS_DIR.parent
-if system == "Windows": STOCKFISH = r"..\tomahawk\engines\stockfish\stockfish-windows-x86-64-avx2.exe"
-elif system == "Darwin": STOCKFISH = "engines/stockfish/stockfish-macos-m1-apple-silicon"
+if system == "Windows":
+    STOCKFISH = PROJECT_ROOT.parent / "tomahawk" / "engines" / "stockfish" / "stockfish-windows-x86-64-avx2.exe"
+elif system == "Darwin":
+    STOCKFISH = PROJECT_ROOT.parent / "tomahawk" / "engines" / "stockfish" / "stockfish-macos-m1-apple-silicon"
+else:
+    STOCKFISH = "stockfish"
+STOCKFISH = os.environ.get("STOCKFISH_PATH") or os.environ.get("STOCKFISH") or STOCKFISH
 
 # -----------------------------
 # Load positions
@@ -100,6 +112,134 @@ def my_perft(engine_proc, fen, depth):
     return nodes, time_ms
 
 
+MOVE_COUNT_RE = re.compile(r"^([a-h][1-8][a-h][1-8][qrbn]?):\s+(\d+)$")
+
+
+def _read_until(engine_proc, marker):
+    while True:
+        line = engine_proc.stdout.readline()
+        if not line:
+            raise RuntimeError(f"Engine exited before reporting {marker}")
+        if line.strip() == marker:
+            return
+
+
+def start_uci_engine(path):
+    engine_proc = subprocess.Popen(
+        [path],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        bufsize=1
+    )
+    engine_proc.stdin.write("uci\n")
+    engine_proc.stdin.flush()
+    _read_until(engine_proc, "uciok")
+    engine_proc.stdin.write("isready\n")
+    engine_proc.stdin.flush()
+    _read_until(engine_proc, "readyok")
+    return engine_proc
+
+
+def engine_perft_divide(engine_proc, fen, depth, moves=()):
+    position = f"position fen {fen}"
+    if moves:
+        position += f" moves {' '.join(moves)}"
+    engine_proc.stdin.write(f"{position}\nperftdivide {depth}\n")
+    engine_proc.stdin.flush()
+
+    counts = {}
+    total = None
+    while True:
+        line = engine_proc.stdout.readline()
+        if not line:
+            raise RuntimeError("Engine exited before reporting perft divide")
+        line = line.strip()
+        match = MOVE_COUNT_RE.match(line)
+        if match:
+            counts[match.group(1)] = int(match.group(2))
+        elif line.startswith("Total:"):
+            total = int(line.split(":", 1)[1].strip())
+            break
+
+    if sum(counts.values()) != total:
+        raise RuntimeError(f"Engine perft divide branches sum to {sum(counts.values())}, not {total}")
+    return counts, total
+
+
+def stockfish_perft_divide(stockfish_proc, fen, depth, moves=()):
+    position = f"position fen {fen}"
+    if moves:
+        position += f" moves {' '.join(moves)}"
+    stockfish_proc.stdin.write(f"{position}\ngo perft {depth}\n")
+    stockfish_proc.stdin.flush()
+
+    counts = {}
+    total = None
+    while True:
+        line = stockfish_proc.stdout.readline()
+        if not line:
+            raise RuntimeError("Stockfish exited before reporting perft divide")
+        line = line.strip()
+        match = MOVE_COUNT_RE.match(line)
+        if match:
+            counts[match.group(1)] = int(match.group(2))
+        elif line.startswith("Nodes searched:"):
+            total = int(line.split(":", 1)[1].strip())
+            break
+
+    if sum(counts.values()) != total:
+        raise RuntimeError(f"Stockfish perft divide branches sum to {sum(counts.values())}, not {total}")
+    return counts, total
+
+
+def diagnose_perft_mismatch(engine_proc, stockfish_proc, fen, depth, moves=(), root_counts=None):
+    """Descend only into branches whose perft counts differ."""
+    if root_counts is None:
+        expected, expected_total = stockfish_perft_divide(stockfish_proc, fen, depth, moves)
+        actual, actual_total = engine_perft_divide(engine_proc, fen, depth, moves)
+    else:
+        (expected, expected_total), (actual, actual_total) = root_counts
+    if expected_total == actual_total and expected == actual:
+        return False
+
+    location = " ".join(moves) if moves else "(root)"
+    print(f"[PERFT] Divergence at remaining depth {depth}, path {location}")
+    print(f"  Expected total: {expected_total} | Engine total: {actual_total}")
+
+    missing = sorted(expected.keys() - actual.keys())
+    extra = sorted(actual.keys() - expected.keys())
+    mismatch_found = bool(missing or extra or expected_total != actual_total)
+    if missing:
+        print(f"  Missing legal moves in engine: {', '.join(missing)}")
+    if extra:
+        print(f"  Unexpected legal moves in engine: {', '.join(extra)}")
+
+    differing_counts = [
+        (move, expected[move], actual[move])
+        for move in sorted(expected.keys() & actual.keys())
+        if expected[move] != actual[move]
+    ]
+    for move, expected_nodes, actual_nodes in differing_counts:
+        print(f"  {move}: Stockfish {expected_nodes} | Engine {actual_nodes}")
+
+    if depth <= 1:
+        return mismatch_found
+
+    for move, _, _ in differing_counts:
+        subtree_mismatch = diagnose_perft_mismatch(
+            engine_proc, stockfish_proc, fen, depth - 1, (*moves, move)
+        )
+        mismatch_found |= subtree_mismatch
+        if not subtree_mismatch:
+            print(
+                f"  No missing legal move found after {move}; the standalone child "
+                "position's divide matches."
+            )
+    return mismatch_found
+
+
 # -----------------------------
 # Main
 # -----------------------------
@@ -108,12 +248,16 @@ def main(args=None):
         parser = argparse.ArgumentParser(description="Perft verifier + DB logger")
         parser.add_argument("--engine", required=True, help="Path to engine binary")
         parser.add_argument("--stockfish", default=STOCKFISH, help="Path to Stockfish binary")
-        parser.add_argument("--positions", default=PROJECT_ROOT / "bin" / "test_positions" / "perft.epd", help="File containing FEN positions")
+        position_group = parser.add_mutually_exclusive_group()
+        position_group.add_argument("--positions", help="File containing FEN positions")
+        position_group.add_argument("--fen", help="Check one FEN; recursively locate perft mismatches")
         parser.add_argument("--depth", type=int, required=True, help="Perft depth")
 
         args = parser.parse_args()
 
-    positions = load_positions(args.positions)
+    fen = getattr(args, "fen", None)
+    positions_path = getattr(args, "positions", None) or PROJECT_ROOT / "bin" / "test_positions" / "perft.epd"
+    positions = [fen] if fen else load_positions(positions_path)
     if not positions:
         print("❌ No positions loaded")
         sys.exit(1)
@@ -138,28 +282,8 @@ def main(args=None):
     # -----------------------------
     # Launch engine
     # -----------------------------
-    engine = subprocess.Popen(
-        [args.engine],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        bufsize=1
-    )
-
-    engine.stdin.write("uci\n")
-    engine.stdin.flush()
-    while True:
-        line = engine.stdout.readline()
-        if line.strip() == "uciok":
-            break
-
-    engine.stdin.write("isready\n")
-    engine.stdin.flush()
-    while True:
-        line = engine.stdout.readline()
-        if line.strip() == "readyok":
-            break
+    engine = start_uci_engine(args.engine)
+    stockfish = start_uci_engine(args.stockfish) if fen else None
 
     time.sleep(.5)  # Give engine time to initialize
 
@@ -167,10 +291,22 @@ def main(args=None):
     # Run tests
     # -----------------------------
     for idx, fen in enumerate(positions):
-        sf_nodes = sf_perft(args.stockfish, fen, args.depth)
-        my_nodes, time_ms = my_perft(engine, fen, args.depth)
+        tree_mismatch = False
+        if stockfish is not None:
+            expected = stockfish_perft_divide(stockfish, fen, args.depth)
+            start = time.perf_counter()
+            actual = engine_perft_divide(engine, fen, args.depth)
+            time_ms = int((time.perf_counter() - start) * 1000)
+            sf_nodes = expected[1]
+            my_nodes = actual[1]
+            tree_mismatch = diagnose_perft_mismatch(
+                engine, stockfish, fen, args.depth, root_counts=(expected, actual)
+            )
+        else:
+            sf_nodes = sf_perft(args.stockfish, fen, args.depth)
+            my_nodes, time_ms = my_perft(engine, fen, args.depth)
 
-        correct = (sf_nodes == my_nodes)
+        correct = sf_nodes == my_nodes and not tree_mismatch
         status = "OK" if correct else "MISMATCH"
 
         print(f"[{idx}] {status}")
@@ -206,6 +342,10 @@ def main(args=None):
     engine.stdin.write("quit\n")
     engine.stdin.flush()
     engine.wait(timeout=2)
+    if stockfish is not None:
+        stockfish.stdin.write("quit\n")
+        stockfish.stdin.flush()
+        stockfish.wait(timeout=2)
 
     #print("✅ All perft tests passed")
 

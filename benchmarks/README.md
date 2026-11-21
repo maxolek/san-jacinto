@@ -61,7 +61,7 @@ Practical tips: plug in the laptop, use the high-performance power plan, and clo
 | [progress.py](progress.py) | Several configurations in one table (for example original vs. current vs. 2/4 threads) |
 | [smp.py](smp.py) | Lazy SMP: stability of multi-threaded searches, then NPS and time-to-depth scaling |
 | [affinity_check.py](affinity_check.py) | Where the search threads really run: the engine's announced placement vs. each thread's OS affinity mask |
-| [perft.py](perft.py) | Perft suite on 6 positions with known counts (move generation, make/unmake) |
+| [perft.py](perft.py) | Perft suite on positions with known counts; `python -m tests.perft --engine <exe> --fen "<FEN>" --depth N` recursively localizes a mismatch and reports missing/extra legal moves |
 | [verify.py](verify.py) | Runs a `VERIFY_NNUE` build: every accumulator update and evaluation is checked |
 | [sample_profile.py](sample_profile.py) | Sampling profiler without admin rights: hot functions, including inlined callees |
 | [disasm.py](disasm.py) | Annotated disassembly of one function (PDB builds) |

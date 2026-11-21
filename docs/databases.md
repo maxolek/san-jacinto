@@ -148,7 +148,7 @@ same of the NNUE net it loads (`nonet` without one; `data/etl/provenance.py`),
 unique where set. Also
 `binary_sha256`, `binary_path`, `net_sha256`, `net_path`, `git_commit`,
 `git_branch`, `git_dirty`, `build_type` and `provenance` (JSON: everything
-recorded about the build, from `<exe>.build.json`). The runners look engines up
+recorded about the build, from `build_info/<exe>.build.json`). The runners look engines up
 by key (`data.etl.resolve_engine`). The analytics `engines` table copies every
 column, but **none of these columns is published**: the public snapshot's
 `engines` holds only the allow-listed columns of
