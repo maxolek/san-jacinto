@@ -68,7 +68,10 @@ def run_make(args, build_type):
         "-DCMAKE_CXX_COMPILER=g++",
         f"-DVERSION={args.version}", # version
         f"-DCMAKE_BUILD_TYPE={build_type}", # release build type
+        f"-DSMALL_NET={'ON' if args.small_net else 'OFF'}",
     ]
+    if args.nnue_file:
+        configure_cmd.append(f"-DNNUE_FILE={Path(args.nnue_file).resolve()}")
 
     build_cmd = [
         "cmake",
@@ -270,6 +273,10 @@ def build_parser():
     parser.add_argument("--version", required=True)
     parser.add_argument("--name", required=True)
     parser.add_argument("--description", required=True)
+    parser.add_argument("--small-net", "--small_net", dest="small_net", action="store_true",
+                        help="Build with the small NNUE network (default: big network)")
+    parser.add_argument("--nnue-file", type=Path,
+                        help="NNUE weights to bundle with each build (default depends on --small-net)")
     
     parser.add_argument("--fastchess", default=str(sprt.FASTCHESS), help="Path to the fastchess executable\nUsed for game testing")
     parser.add_argument("--no-pin", action="store_true",

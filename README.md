@@ -109,6 +109,7 @@ The dry run also lists the tables and columns your database has beyond the curre
 
 An engine is its build, not its version string: `engine_key` = binary SHA-256 + the SHA-256 of the NNUE net it loads (Tomahawk reads its net from a file, so the same binary with another net is another engine). `release.py` writes `<exe>.build.json` next to every build: git commit, branch, dirty flag and diff hash, build type, compiler and flags. Registration stores all of it in `engines`, and every runner (SPRT, tournament, STS, perft) looks engines up by key.
 
+- `release.py --small-net` builds with CMake's `SMALL_NET=ON`; without it, the default is `SMALL_NET=OFF` (big network). Use `--nnue-file <path>` to select weights; each executable gets a matching `<version>.nnue.bin` beside it and loads that fixed file. The registry hashes the bundled weights, so builds with different nets are separate engines.
 - **Hand-built binaries:** `python -m data.etl.provenance stamp <exe> --source ../tomahawk --build-type DEV`. Inspect one with `... show <exe>`.
 - **SPRT telemetry:** each run's engines log into their own folders (`<logroot>/<run>/<side>`), so search and game logs belong to the right build even when both report the same version. Loaded logs are deleted. If loading fails, the logs are kept; load them later with `python -m tests.sprt --retry-ingest <logroot>/<run>`.
 - **Old rows:** a row registered before keys existed is adopted by `<version>.exe` (`<version>` on Linux/macOS; how `release.py` names builds) if it is the only such row. Other builds reporting that version get their own row.
@@ -218,7 +219,7 @@ python -m nnue.registry report --tc blitz        # val loss vs Elo per net, with
 python -m nnue.registry match --engine X --net-a A.bin --net-b B.bin --nodes 50000 --pairs 200
 ```
 
-`match` loads two nets into one binary through a UCI option, so the engine must declare it on plain `uci`. Tomahawk declares `nnue_weight_file` only for `uci_dev`, and it takes a name rather than a path.
+`match` loads two nets into one binary through a UCI option, so the engine must declare it on plain `uci`. Tomahawk release builds now bundle a fixed net and do not expose a network-switching UCI option; use separate builds to compare Tomahawk networks.
 
 The trained networks are consumed by Tomahawk.
 

@@ -214,11 +214,11 @@ fn main() {
 
     let settings = LocalSettings {
         threads: _threads,
-        test_set: Some(
+        test_set: None, Some(
             TestDataset::at(&val_path)
             .freq(0) // 0 = validate once, at the end of every superbatch
-            .positions(4_194_304), // validation sample (256 batches of 16_384), drawn once from val_data at startup
-        ),
+            .positions(150_000_000), // validation sample (256 batches of 16_384), drawn once from val_data at startup
+        ), 
         output_directory: &output_dir,
         batch_queue_size: 64,
     };

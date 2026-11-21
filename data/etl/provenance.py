@@ -5,9 +5,9 @@ DEV and Prod, rebuilds, local patches, share a version):
 
     engine_key = sha256(binary)[:24] + "+" + (sha256(net)[:24] | "nonet")
 
-Tomahawk loads its NNUE net from a file at runtime (the `nnue_weight_file`
-default it reports on `uci` for DEV engines only), so the same binary with another net is another
-engine. Stockfish's `EvalFile` is handled the same way.
+Tomahawk bundles its selected NNUE net next to the executable and loads that
+fixed file, so the same binary with another net is another engine. Stockfish's
+`EvalFile` is handled as a runtime-selected network.
 
 How the build was made is recorded in a sidecar written next to the binary when
 it is built (`<exe>.build.json`: git commit, branch, dirty flag and diff hash,
@@ -34,7 +34,10 @@ from .db import probe_engine_metadata, register_engine
 from .schema import ensure_schema
 
 NET_OPTIONS = ("nnue_weight_file", "EvalFile")  # Tomahawk, Stockfish
-CMAKE_KEYS = ("CMAKE_BUILD_TYPE", "CMAKE_CXX_COMPILER", "CMAKE_CXX_FLAGS", "CMAKE_GENERATOR")
+CMAKE_KEYS = (
+    "CMAKE_BUILD_TYPE", "CMAKE_CXX_COMPILER", "CMAKE_CXX_FLAGS", "CMAKE_GENERATOR",
+    "SMALL_NET", "NNUE_FILE_EFFECTIVE",
+)
 
 
 def sha256_file(path, chunk=1 << 20):
@@ -139,12 +142,17 @@ def _net_file(options, exe):
     return None
 
 
+def _bundled_net_file(exe):
+    path = Path(exe).with_suffix(".nnue.bin")
+    return path if path.is_file() else None
+
+
 def engine_provenance(exe, meta=None):
     """Everything known about the build at `exe`; `meta` is a probe_engine_metadata result to reuse."""
     exe = os.path.abspath(exe)
     meta = meta or probe_engine_metadata(exe)
     binary_sha256 = sha256_file(exe)
-    net = _net_file(meta.get("options", {}), exe)
+    net = _bundled_net_file(exe) or _net_file(meta.get("options", {}), exe)
     net_sha256 = sha256_file(net) if net else None
     build = read_build_info(exe, binary_sha256)
     git = (build or {}).get("git") or {}
@@ -163,8 +171,11 @@ def engine_provenance(exe, meta=None):
         git_branch=git.get("branch"),
         git_dirty=git.get("dirty"),
         build_type=(build or {}).get("build_type") or cmake.get("CMAKE_BUILD_TYPE"),
-        compile_flags=" ".join(filter(None, [cmake.get("CMAKE_CXX_FLAGS"), cmake.get(
-            f"CMAKE_CXX_FLAGS_{(cmake.get('CMAKE_BUILD_TYPE') or '').upper()}")])) or None,
+        compile_flags=" ".join(filter(None, [
+            cmake.get("CMAKE_CXX_FLAGS"),
+            cmake.get(f"CMAKE_CXX_FLAGS_{(cmake.get('CMAKE_BUILD_TYPE') or '').upper()}"),
+            f"-DSMALL_NET={cmake['SMALL_NET']}" if cmake.get("SMALL_NET") is not None else None,
+        ])) or None,
         build=build,
     )
 

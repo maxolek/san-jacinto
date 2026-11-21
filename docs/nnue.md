@@ -138,9 +138,11 @@ at that superbatch, the run's best validation loss, and the run's
   (`--concurrency`, default every physical core but one; `--no-pin` leaves
   placement to the OS). Exactly one per-move limit: `--nodes` (the usual choice
   for nets), `--depth` or `--tc`; `--pairs` opening pairs (default 200) from
-  `--book`. The net reaches the engine through the UCI option `--net-option`
-  (default `nnue_weight_file`) as its full path or, with `--net-value stem`, its
-  file name without extension. The run folder goes to `--results-dir` (default
+  `--book`. The net reaches the engine through the UCI option `--net-option` (default
+  `nnue_weight_file`) as its full path or, with `--net-value stem`, its file name
+  without extension. Tomahawk release builds now bundle a fixed net and no longer
+  expose that UCI option; use separate builds when comparing Tomahawk networks.
+  The run folder goes to `--results-dir` (default
   `logs/net_matches`), and `--fastchess` chooses the fastchess binary.
 
 ```powershell
