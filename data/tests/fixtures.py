@@ -85,7 +85,8 @@ def write_logs(directory, n_games=12, seed=7):
                 record = dict(
                     search_uuid=search_uuid, game_uuid=game_uuid, engine_id=version, fen=board.fen(), ply=ply + 1,
                     time_ms=sum(times), root_eval=evals[-1], completed_depth=depth - 1, max_depth=depth,
-                    max_qdepth=depth + rng.randint(2, 10), best_move=move.uci(), principal_variation=[move.uci()],
+                    max_seldepth=depth + rng.randint(2, 10), hashfull=rng.randint(0, 1000),
+                    ebf=3.0, best_move=move.uci(), principal_variation=[move.uci()],
                     nodes=sum(nodes), qnodes=sum(qnodes), tt_stores=int(sum(nodes) * 0.6),
                     tt_hits=int(sum(nodes) * rng.uniform(0.2, 0.4)), tt_fill=rng.random(),
                     fail_highs=int(sum(nodes) * 0.02), fail_lows=int(sum(nodes) * 0.01),
@@ -95,7 +96,7 @@ def write_logs(directory, n_games=12, seed=7):
                     nmp=int(sum(nodes) * 0.01), nmp_failhigh=int(sum(nodes) * 0.006),
                     tt_overwritten=int(sum(nodes) * 0.01),
                     itdepth_nodes=nodes, itdepth_qnodes=qnodes, itdepth_time_ms=times, itdepth_eval=evals,
-                    itdepth_move=iteration_moves, itdepth_qdepth=[d + 8 for d in range(depth)],
+                    itdepth_move=iteration_moves,
                     itdepth_ttstores=[int(x * 0.6) for x in nodes], itdepth_tthits=[int(x * 0.3) for x in nodes],
                     itdepth_ttfill=[rng.random() for _ in nodes], itdepth_fail_highs=[int(x * 0.02) for x in nodes],
                     itdepth_fail_lows=[int(x * 0.01) for x in nodes],

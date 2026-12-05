@@ -1,6 +1,7 @@
 SELECT
     s.id AS id, s.id AS search_id, s.fen, s.ply, s.engine_id, s.game_id, s.sts_id,
     s.nodes, s.qnodes, s.tt_hits, s.tt_stores, s.tt_fill, s.fail_highs, s.fail_lows, s.nmp, s.nmp_failhigh,
+    s.seldepth AS max_seldepth, s.hashfull, s.ebf,
     s.time_ms AS total_time_ms,
     s.eval AS final_eval,
     s.move AS best_move,
@@ -9,7 +10,6 @@ SELECT
     --   search stats
     s.completed_depth  AS completed_depth,
     s.depth AS max_depth,
-    s.qdepth AS max_qdepth,
     s.nodes AS total_internal_nodes,
     s.qnodes AS total_qnodes,
     s.nodes + s.qnodes AS total_nodes,

@@ -167,7 +167,7 @@ class PublicExportTest(unittest.TestCase):
     def test_manifest(self):
         manifest = json.loads((self.output / "manifest.json").read_text())
         self.assertEqual(manifest, self.manifests[-1])
-        self.assertEqual(manifest["schema_version"], 1)
+        self.assertEqual(manifest["schema_version"], 2)
         self.assertEqual(manifest["profile"], "lite")
         self.assertEqual(manifest["snapshot"], f"snapshots/{manifest['sha256']}.duckdb")
         self.assertEqual(sha256(self.lite_file), manifest["sha256"])

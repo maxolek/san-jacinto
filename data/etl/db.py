@@ -202,12 +202,6 @@ def register_engine(cnxn, engine):
         missing = [k for k, v in mapped.items() if v is None]
         if missing:
             print(f"[ETL][WARN] The following mapped engine params were not found or parsed: {missing}")
-
-        if version:
-            print(f"[ETL] Saving engine config as: {version}")
-            save_engine_config(engine_path, version)
-        else:
-            print(f"[WARN] Engine version not found; skipping save_config for {engine_path}")
     else:
         version = engine.get("version")
         name = engine.get("name")
@@ -425,58 +419,6 @@ def probe_engine_metadata(engine_path, timeout=10.0):
         return meta
 
     return _run_probe("uci")
-
-
-def save_engine_config(engine_path, config_name, timeout=10.0):
-    """Run the engine via UCI and issue save_config <name>."""
-    system = platform.system()
-    engine_path = os.path.abspath(engine_path)
-
-    if system == "Windows" and not engine_path.lower().endswith((".exe", ".py")):
-        if os.path.exists(engine_path + ".exe"):
-            engine_path += ".exe"
-
-    if not os.path.exists(engine_path):
-        raise FileNotFoundError(f"Engine not found at path: {engine_path}")
-
-    # Python UCI engines (e.g. tests/unit/mock_uci_engine.py) run with this interpreter, as in the probe.
-    p = subprocess.Popen(
-        [sys.executable, engine_path] if engine_path.lower().endswith(".py") else [engine_path],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        bufsize=1
-    )
-
-    start = time.time()
-    try:
-        p.stdin.write("uci\n")
-        p.stdin.flush()
-
-        while True:
-            if time.time() - start > timeout:
-                raise RuntimeError(f"Timeout waiting for UCI response from {engine_path}")
-            line = p.stdout.readline()
-            if not line:
-                time.sleep(0.01)
-                continue
-            if line.strip() == "uciok":
-                break
-
-        p.stdin.write(f"save_config {config_name}\n")
-        p.stdin.flush()
-        p.stdin.write("quit\n")
-        p.stdin.flush()
-        p.wait(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        p.kill()
-        raise RuntimeError(f"Timeout while saving engine config for {engine_path}")
-    finally:
-        if p.poll() is None:
-            p.kill()
-
-    return True
 
 
 def extract_engine_id_from_search(search_path):

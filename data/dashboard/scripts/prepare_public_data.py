@@ -42,7 +42,7 @@ def prepare_public_data(archive, public_directory):
         digest = manifest.get('sha256')
         path = manifest.get('snapshot')
         counts = manifest.get('row_counts')
-        if (manifest.get('schema_version') != 1 or not isinstance(digest, str) or
+        if (manifest.get('schema_version') != 2 or not isinstance(digest, str) or
                 not re.fullmatch('[0-9a-f]{64}', digest) or
                 path != f'snapshots/{digest}.duckdb' or
                 type(manifest.get('size_bytes')) is not int or manifest['size_bytes'] <= 0 or

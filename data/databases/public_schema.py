@@ -8,7 +8,7 @@ lists, dim_positions, compatibility views -- is never published.
 from ..transforms.aggregates import AGG_COLUMNS
 from .migrate_schema import GAMES_MATCH_COLUMNS, SPRT_PENTANOMIAL_COLUMNS
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SNAPSHOT_INFO = "snapshot_info"   # (key, value): schema_version, profile, exported_at, searches, sample_rows
 SNAPSHOT_INFO_COLUMNS = ("key", "value")
 
@@ -65,7 +65,7 @@ BASE_TABLE_COLUMNS = {
 FULL_TABLE_COLUMNS = {
     "search_stats": (
         "id", "engine_id", "game_id", "sts_id", "fen", "ply", "time_ms", "eval",
-        "completed_depth", "depth", "qdepth", "move", "principal_variation",
+        "completed_depth", "depth", "seldepth", "hashfull", "ebf", "move", "principal_variation",
         "nodes", "qnodes", "tt_stores", "tt_hits", "tt_fill", "fail_highs", "fail_lows",
         "fail_high_researches", "fail_low_researches", *_FH_INDEX, *_PRUNING, "tt_overwritten",
         "ingestion_timestamp_utc",
@@ -73,7 +73,7 @@ FULL_TABLE_COLUMNS = {
         "sf_depth", "sf_multipv", "sf_move_rank", "sf_move_eval",
     ),
     "iterative_deepening_stats": (
-        "search_id", "depth", "time_ms", "eval", "move", "nodes", "qnodes", "qdepth",
+        "search_id", "depth", "time_ms", "eval", "move", "nodes", "qnodes",
         "tt_stores", "tt_hits", "tt_fill", "fail_highs", "fail_lows",
         "fail_high_researches", "fail_low_researches", *_FH_INDEX, *_PRUNING,
     ),

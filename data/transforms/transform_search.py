@@ -29,6 +29,11 @@ ANALYTICS_VIEWS = (
 # Columns newer than some existing analytics databases. They are added as NULL
 # (when missing) so the views still bind before the next load fills them.
 VIEW_INPUT_COLUMNS = {
+    "search_stats": (
+        ("seldepth", "INTEGER"),
+        ("hashfull", "INTEGER"),
+        ("ebf", "DOUBLE"),
+    ),
     "game_stats": (
         ("opening_variation", "VARCHAR"),
         ("env_core_type", "VARCHAR"),

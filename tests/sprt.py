@@ -11,9 +11,11 @@ engine cannot leave it (old Tomahawk builds pin themselves to the P-cores at
 startup); on Linux such an engine's games are found by the runner's guard and
 excluded. Every game reports its core type,
 CPU and measured clock. --concurrency is the number of games at once (default:
-every physical core but one); --threads N gives each game N CPUs of one core
-type and both engines option.Threads=N. CPUs another run holds (utils/cpu_slots
-lock files) are left alone; --no-pin leaves placement to the OS.
+every physical core but one); --threads N sets both engines' option.Threads=N.
+--threads-a and --threads-b override the candidate and baseline independently.
+Each pinned game gets enough CPUs of one core type for the higher thread count.
+CPUs another run holds (utils/cpu_slots lock files) are left alone; --no-pin
+leaves placement to the OS.
 
 Per-move limit: exactly one of --tc, --time, --depth or --nodes. --nodes needs an
 engine that honours `go nodes` (checked before the run). --tb adds Syzygy
@@ -399,8 +401,12 @@ def upload_logs(args, fastchess_stats, runtime=None, run_dir=None, run_meta=None
         # engines are identified by their build (binary + net hash), not their version string;
         # the baseline first: it is usually the canonical build of its version (legacy rows)
         print("[DATA] Identifying engine builds...")
-        baseline_engine_id = etl.resolve_engine(cnxn, args.engine_b)
-        candidate_engine_id = etl.resolve_engine(cnxn, args.engine_a)
+        baseline_engine_id = getattr(args, "engine_b_id", None)
+        if baseline_engine_id is None:
+            baseline_engine_id = etl.resolve_engine(cnxn, args.engine_b)
+        candidate_engine_id = getattr(args, "engine_a_id", None)
+        if candidate_engine_id is None:
+            candidate_engine_id = etl.resolve_engine(cnxn, args.engine_a)
         sprt_id = etl.start_experiment(cnxn, "SPRT", candidate_engine_id, comparison_engine_id=baseline_engine_id,
                                        info=json.dumps(run_meta or {}, default=str))
 
@@ -413,8 +419,9 @@ def upload_logs(args, fastchess_stats, runtime=None, run_dir=None, run_meta=None
                                                                             "Baseline": baseline_engine_id},
                                                    commit=False)
         args_dict = {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
+        sprt_stats = {**fastchess_stats, "threads": getattr(args, "threads_a", args.threads)}
         etl.log_sprt(cnxn, sprt_id, candidate_engine_id, baseline_engine_id,
-                     **{**args_dict, **fastchess_stats}, runtime=runtime)
+                     **{**args_dict, **sprt_stats}, runtime=runtime)
         print(f"[DATA] Logged {len(match_games)} games with their core type, cpu and clock")
         # pairwise result; rating fits leave SPRT results out unless asked (early stopping biases them)
         limit = dict(tc=args.tc, depth=args.depth, time=args.time, nodes=getattr(args, "nodes", None))
@@ -424,7 +431,9 @@ def upload_logs(args, fastchess_stats, runtime=None, run_dir=None, run_meta=None
         else:
             ratings.record_snapshot(cnxn, source="sprt", engine_a=candidate_engine_id, engine_b=baseline_engine_id,
                                     snapshot=fastchess_stats,
-                                    tc_category=ratings.category(**limit, threads=getattr(args, "threads", 1)),
+                                    tc_category=ratings.category(
+                                        **limit, threads=getattr(args, "threads_a", getattr(args, "threads", 1)),
+                                    ),
                                     time_control=limit_label(**limit), experiment_id=sprt_id)
         etl.update_experiment(cnxn, sprt_id, {"end_time_utc": datetime.now(timezone.utc).isoformat()})
 
@@ -490,11 +499,16 @@ def build_parser():
 
     c = p.add_argument_group("CPU")
     c.add_argument("--concurrency", type=int, default=None,
-                   help="Concurrent games (default: every physical core but one, divided by --threads). "
+                   help="Concurrent games (default: every physical core but one, divided by the higher "
+                        "engine thread count). "
                         "The runner pins each game to its own core(s): P-cores first, then E-cores")
     c.add_argument("--threads", type=int, default=1,
-                   help="Search threads per engine (option.Threads); each pinned game gets this many cpus "
-                        "of one core type")
+                   help="Default search threads for both engines (option.Threads); overridden per side by "
+                        "--threads-a/--threads-b; each pinned game gets enough cpus for the higher count")
+    c.add_argument("--threads-a", type=int, default=None, metavar="N",
+                   help="Candidate search threads (default: --threads, or candidate --param Threads)")
+    c.add_argument("--threads-b", type=int, default=None, metavar="N",
+                   help="Baseline search threads (default: --threads)")
     c.add_argument("--no-pin", action="store_true", help="Leave the placement of games to the OS")
 
     b = p.add_argument_group("openings")
@@ -516,7 +530,8 @@ def build_parser():
     r.add_argument("--status-every", type=float, default=15, help="Seconds between status lines")
     r.add_argument("--quiet", action="store_true", help="No per-game lines")
     r.add_argument("--log", action="store_true", help="Engine telemetry logging (uploaded to the database)")
-    r.add_argument("--plot", action="store_true", help="Show live SPRT plots (LLR, Elo)")
+    r.add_argument("--plot", action="store_true",
+                   help="Show live SPRT plots (LLR, Elo); save sprt.png and close the window when finished")
     r.add_argument("--no-db", action="store_true", help="Do not upload results to the database")
     r.add_argument("--db", default=None, help="Raw SQLite database (default: CHESS_RAW_DB or platform default)")
     r.add_argument("--logroot", default=SPRT_LOG_DIR,
@@ -555,10 +570,7 @@ def _declared_threads(engine):
 
 def require_threads(engine, threads):
     """Refuse a thread count the engine would silently ignore (fastchess only warns)."""
-    if not engine.args:
-    #    uci_probe.require_threads(engine.cmd, threads)
-        return
-    declared, most = _declared_threads(engine)  # a script run by an interpreter: uci_probe starts executables
+    declared, most = _declared_threads(engine)
     if not declared:
         raise ValueError(f"{engine.name} declares no Threads option, so it cannot search with {threads} threads")
     if most is not None and most < threads:
@@ -593,6 +605,21 @@ def normalize_legacy_check_defaults(engine):
     print_line(f"[SPRT] {engine.name}: normalizing legacy UCI check-option defaults through compatibility wrapper")
 
 
+def resolve_thread_counts(args, params):
+    """Resolve each engine's thread count, retaining --threads as the shared default."""
+    default_threads = args.threads or 1
+    param_threads = params.pop("Threads", None)
+    if args.threads_a is not None and param_threads is not None:
+        raise ValueError("use either --threads-a or candidate --param Threads, not both")
+    threads_a = args.threads_a if args.threads_a is not None else (
+        param_threads if param_threads is not None else default_threads)
+    threads_b = args.threads_b if args.threads_b is not None else default_threads
+    threads_a, threads_b = int(threads_a), int(threads_b)
+    if min(threads_a, threads_b) < 1:
+        raise ValueError("thread counts must be positive")
+    return threads_a, threads_b
+
+
 def main(args=None):
     args = resolve_args(args)
     if args.retry_ingest:
@@ -601,12 +628,9 @@ def main(args=None):
         raise ValueError("--max-games must be a positive even number (complete opening pairs)")
     if args.concurrency is not None and args.concurrency < 1:
         raise ValueError("--concurrency must be positive")
-    # Threads: --threads for both engines; tuned params may give the candidate its own
     params = dict(args.params)
-    threads_b = args.threads or 1
-    threads_a = int(params.pop("Threads", threads_b))
-    if min(threads_a, threads_b) < 1:
-        raise ValueError("--threads must be positive")
+    threads_a, threads_b = resolve_thread_counts(args, params)
+    args.threads_a, args.threads_b = threads_a, threads_b
     threads = max(threads_a, threads_b)
     # everything that can be refused is checked before cpus are claimed or folders created
     tc_args = tc_arguments(depth=args.depth, movetime=args.time, tc=args.tc, nodes=args.nodes)
@@ -641,6 +665,7 @@ def main(args=None):
 
 
 def _run(args, slots, candidate, baseline, book, fastchess, tc_args, extra_args, run_id, run_logs, threads):
+    threads_a, threads_b = args.threads_a, args.threads_b
     results_dir = Path(args.results_dir)
     run_dir = results_dir / run_id
     run_dir.mkdir(parents=True)
@@ -653,7 +678,9 @@ def _run(args, slots, candidate, baseline, book, fastchess, tc_args, extra_args,
     mask = "job affinity limit + process mask" if hard else "process mask"
     limit = dict(tc=args.tc, depth=args.depth, time=args.time, nodes=args.nodes)
     meta = dict(run=run_dir.name, candidate=args.engine_a, baseline=args.engine_b,
-                time_control=limit_label(**limit), threads=threads, fastchess=fastchess,
+                time_control=limit_label(**limit), threads=threads,
+                engine_threads={"candidate": candidate.options["Threads"], "baseline": baseline.options["Threads"]},
+                fastchess=fastchess,
                 machine=machine, slots=[vars(s) | {"label": s.label} for s in slots],
                 pinning={e.name: (f"Affinity option + {mask}" if e.pin_option and pinned else
                                   mask if pinned else "none") for e in (candidate, baseline)},
@@ -663,7 +690,9 @@ def _run(args, slots, candidate, baseline, book, fastchess, tc_args, extra_args,
     print_line(f"[SPRT] Candidate {args.engine_a}\n[SPRT] Baseline  {args.engine_b}")
     print_line(f"[SPRT] H0 Elo {args.elo0:+g}  H1 Elo {args.elo1:+g}  alpha {args.alpha}  beta {args.beta}  "
                f"max {args.max_games:,} games  {meta['time_control']}"
-               + (f"  {threads} threads" if threads > 1 else ""))
+               + (f"  {threads} threads" if threads_a == threads_b and threads > 1 else
+                  f"  Candidate Threads={threads_a}, Baseline Threads={threads_b}"
+                  if threads_a != threads_b else ""))
     print_line(f"[SPRT] book {Path(args.book).name}: {len(book):,} openings, {args.book_depth} plies, seed {book.seed}")
     print_line(f"[SPRT] machine {machine['cpu_model']}; {machine['topology']}; power {machine['power_source'] or '?'}")
     print_line(f"[SPRT] {describe_slots(slots)}")
@@ -708,6 +737,7 @@ def _run(args, slots, candidate, baseline, book, fastchess, tc_args, extra_args,
         stats["mixed_core_games"] = runner.mixed_games
         stats["excluded_pairs"] = len(controller.tainted)
         stats.update(run_id=run_dir.name, book_seed=book.seed, slots=len(slots), threads=threads,
+                     candidate_threads=threads_a, baseline_threads=threads_b,
                      env_host=machine.get("host"), env_cpu_model=machine.get("cpu_model"))
         stats["terminations"] = [dict(termination=t, fault=f, count=n)
                                  for (t, f), n in sorted(controller.terminations.items(), key=lambda kv: -kv[1])]
@@ -717,7 +747,10 @@ def _run(args, slots, candidate, baseline, book, fastchess, tc_args, extra_args,
         controller.report(stats, run_time)
 
     if plotter:
-        plotter.finalize(stats, run_dir / "sprt.png")
+        try:
+            plotter.finalize(stats, run_dir / "sprt.png")
+        finally:
+            plotter.close()
     if failure is None and controller.stop_reason is None and not args.no_db:
         upload_logs(args, fastchess_stats=stats, runtime=run_time, run_dir=run_dir, run_meta=meta, run_logs=run_logs)
     if not args.log:
@@ -725,8 +758,6 @@ def _run(args, slots, candidate, baseline, book, fastchess, tc_args, extra_args,
     elif run_logs.is_dir():
         print_line(f"[SPRT] engine logs kept in {run_logs}")
     print_line(f"[SPRT] {stats['result']}: {stats['pairs']} pairs, LLR {stats['llr']:+.4f}  ({run_dir})")
-    if plotter:
-        plotter.show_final()
     if failure:
         raise KeyboardInterrupt
     if controller.stop_reason:

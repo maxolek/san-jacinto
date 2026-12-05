@@ -194,7 +194,7 @@ Conventions:
 | `nodes`, `time_ms`, `nps` | Totals and aggregate NPS |
 | `knps_per_ghz`, `mhz_mean` | Clock-normalised speed. `mhz_mean` is time-weighted. |
 | `depth_mean`, `depth_sd`, `depth_p10`, `depth_p25`, `depth_p50`, `depth_p75`, `depth_p90` | Completed depth: mean, standard deviation and quantiles |
-| `seldepth_mean`, `seldepth_p50` | Selective depth (max quiescence depth) |
+| `seldepth_mean`, `seldepth_p50` | Selective depth: maximum ply reached, including quiescence search |
 | `time_ms_mean`, `time_ms_sd`, `time_ms_p10`, `time_ms_p25`, `time_ms_p50`, `time_ms_p75`, `time_ms_p90` | Search time per search |
 | `nodes_mean`, `nodes_sd`, `nodes_p10`, `nodes_p25`, `nodes_p50`, `nodes_p75`, `nodes_p90` | Nodes per search |
 | `nps_mean`, `nps_sd`, `nps_p10`, `nps_p25`, `nps_p50`, `nps_p75`, `nps_p90` | Per-search NPS. Use `nps` for the engine's speed. |
@@ -444,8 +444,9 @@ These are never published: `dim_positions`, the compatibility views
 
 `manifest.json`:
 
-- **Unchanged from `schema_version: 1`**: `schema_version`, `exported_at`,
-  `snapshot`, `sha256`, `size_bytes` and `row_counts`.
+- **Manifest shape unchanged**: `schema_version`, `exported_at`, `snapshot`,
+  `sha256`, `size_bytes`, `row_counts`, `profile` and `searches` remain present;
+  this publication uses schema version 2.
 - **New fields**: `profile` and `searches`.
 - **`row_counts`** covers every table in the snapshot. `row_counts.search_stats`
   is the number of searches summarised, even in a lite snapshot that has no

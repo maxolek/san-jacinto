@@ -1,5 +1,5 @@
 SELECT
-    search_id, depth, qdepth,
+    search_id, depth,
     time_ms,
     eval AS eval, move,
     -- evaluation without mate scores (+/-(100000 - plies)), and the mate side

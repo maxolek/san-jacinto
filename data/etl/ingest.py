@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .paths import GAME_JSON, SEARCH_JSON, TIMING_JSON, ROOT_MOVES_JSON, GAMES_LOG_DIR, LOG_DIRS, get_jsonl_paths
 from .utils import safe_val, safe, consolidate_instance_logs
-from .db import get_engine_id, clear_log_dir, extract_engine_id_from_search, probe_engine_metadata, save_engine_config, register_engine
+from .db import get_engine_id, clear_log_dir, extract_engine_id_from_search, probe_engine_metadata, register_engine
 from .schema import ensure_schema
 from .columns import MISMATCH, coerce
 
@@ -48,14 +48,15 @@ def _count_jsonl_rows(path):
 LINK_FIELDS = {"engine_id", "game_uuid", "search_uuid"}  # resolved to row ids, not stored as such
 BOOKKEEPING_FIELDS = {"instance_id", "session", "type"}  # logging internals: stored only if a column exists
 SEARCH_FIELDS = {
-    "fen", "ply", "time_ms", "root_eval", "completed_depth", "max_depth", "max_qdepth", "best_move",
+    "fen", "ply", "time_ms", "root_eval", "completed_depth", "max_depth", "max_seldepth", "hashfull", "ebf",
+    "best_move",
     "principal_variation", "nodes", "qnodes", "tt_stores", "tt_hits", "tt_fill", "fail_highs", "fail_lows",
     "aspiration_fail_high_researches", "aspiration_fail_low_researches", "fail_high_index",
     "see_prunes", "delta_prunes", "nmp", "nmp_failhigh", "tt_overwritten",
     "nmp_fail",  # nmp_failhigh before July 2026
 }
 ITERATION_FIELDS = {
-    "itdepth_time_ms", "itdepth_eval", "itdepth_move", "itdepth_qdepth", "itdepth_nodes", "itdepth_qnodes",
+    "itdepth_time_ms", "itdepth_eval", "itdepth_move", "itdepth_nodes", "itdepth_qnodes",
     "itdepth_ttstores", "itdepth_tthits", "itdepth_ttfill", "itdepth_fail_highs", "itdepth_fail_lows",
     "itdepth_aspiration_failhigh_researches", "itdepth_aspiration_faillow_researches", "itdepth_fh_index",
     "itdepth_see_prunes", "itdepth_delta_prunes", "itdepth_pvs_researches", "itdepth_nmp", "itdepth_nmp_failhigh",
@@ -73,14 +74,14 @@ GAME_FIELDS = {
 }
 
 SEARCH_COLUMNS = (
-    "engine_id", "game_id", "sts_id", "fen", "ply", "time_ms", "eval", "completed_depth", "depth", "qdepth", "move",
-    "principal_variation", "nodes", "qnodes", "tt_stores", "tt_hits", "tt_fill",
+    "engine_id", "game_id", "sts_id", "fen", "ply", "time_ms", "eval", "completed_depth", "depth", "seldepth",
+    "hashfull", "ebf", "move", "principal_variation", "nodes", "qnodes", "tt_stores", "tt_hits", "tt_fill",
     "fail_highs", "fail_lows", "fail_high_researches", "fail_low_researches",
     "fh_index_0", "fh_index_1", "fh_index_2", "fh_index_3", "fh_index_4to7", "fh_index_8plus",
     "see_prunes", "delta_prunes", "nmp", "nmp_failhigh", "tt_overwritten",
 )
 ITERATION_COLUMNS = (
-    "search_id", "depth", "time_ms", "eval", "move", "qdepth",
+    "search_id", "depth", "time_ms", "eval", "move",
     "nodes", "qnodes", "tt_stores", "tt_hits", "tt_fill",
     "fail_highs", "fail_lows", "fail_high_researches", "fail_low_researches",
     "fh_index_0", "fh_index_1", "fh_index_2", "fh_index_3", "fh_index_4to7", "fh_index_8plus",
@@ -793,7 +794,9 @@ def bulk_log_search_and_timing(
             data.get("root_eval"),
             data.get("completed_depth"),
             data.get("max_depth"),
-            data.get("max_qdepth"),
+            data.get("max_seldepth"),
+            data.get("hashfull"),
+            data.get("ebf"),
             data.get("best_move"),
             safe_val(data.get("principal_variation")),
             data.get("nodes"),
@@ -858,7 +861,6 @@ def bulk_log_search_and_timing(
                 _at_depth(data, "itdepth_time_ms", d),
                 _at_depth(data, "itdepth_eval", d),
                 _at_depth(data, "itdepth_move", d),
-                _at_depth(data, "itdepth_qdepth", d),
                 _at_depth(data, "itdepth_nodes", d),
                 _at_depth(data, "itdepth_qnodes", d),
                 _at_depth(data, "itdepth_ttstores", d),

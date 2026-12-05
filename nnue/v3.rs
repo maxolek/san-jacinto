@@ -105,11 +105,19 @@ fn main() {
     let output_dir          = env_string("output_dir", "checkpoints");
     let train_path          = env_string("train_data", "F:/training_data/final_sets/2_LeelaFarsser-T78juntoaugT79marT80dec.binpack");
     let val_path            = env_string("val_data", "F:/training_data/validation_sets/fishpack32.binpack");
+    let val_10m_path = env_string(
+        "val_data_10m",
+        "F:/training_data/validation_sets/fishpack32_10m_filtered.binpack",
+    );
+    let val_100m_path = env_string(
+        "val_data_100m",
+        "F:/training_data/validation_sets/fishpack32_100m_filtered.binpack",
+    );
 
     let _save_rate          = env_usize("save_rate", 10);
     let _batch_size         = env_usize("batch_size", 16_384);
     let _batches            = env_usize("batches", 6104);
-    let _threads            = env_usize("threads", 4);
+    let _threads            = env_usize("threads", 16);
 
     const NUM_INPUT_BUCKETS: usize = get_num_buckets(&BUCKET_LAYOUT);
     const NUM_OUTPUT_BUCKETS: usize = 8;
@@ -161,7 +169,7 @@ fn main() {
             // Faster version of
             // let stm_hidden = l0.forward(stm_inputs).crelu().pairwise_mul();
             // let ntm_hidden = l0.forward(ntm_inputs).crelu().pairwise_mul();
-            
+
             // NOTE: crelu() not screlu()
             let ft = |input, start, end| l0.slice(start, end).forward(input).crelu();
             let stm_hidden = ft(stm_inputs, 0, l1_size / 2) * ft(stm_inputs, l1_size / 2, l1_size);
@@ -227,13 +235,9 @@ fn main() {
             train_filter,
         );
 
-    let val_loader =
-        SfBinpackLoader::new(
-            &val_path,
-            256,
-            _threads/2,
-            val_filter,
-        );
+    let val_10m_loader = SfBinpackLoader::new(&val_10m_path, 256, _threads, val_filter);
+    let val_100m_loader = SfBinpackLoader::new(&val_100m_path, 256, _threads, val_filter);
+    let val_full_loader = SfBinpackLoader::new(&val_path, 256, _threads, train_filter);
 
     // ========================================================
     // Trainer settings
@@ -241,11 +245,23 @@ fn main() {
 
     let settings = LocalSettings {
         threads: _threads,
-        test_set: None, Some(
+        validation_sets: vec![
+            TestDataset::at(&val_10m_path)
+                .freq(0)
+                .every_superbatches(1)
+                .named("10M / every superbatch", "10m")
+                .also_write_legacy_log(true),
+            TestDataset::at(&val_100m_path)
+                .freq(0)
+                .every_superbatches(10)
+                .named("100M / every 10 superbatches", "100m")
+                .also_write_legacy_log(false),
             TestDataset::at(&val_path)
-            .freq(0) // 0 = validate once, at the end of every superbatch
-            .positions(150_000_000), // validation sample, drawn once from val_data at startup
-        ),
+                .freq(0)
+                .every_superbatches(100)
+                .named("Full / every 100 superbatches", "full")
+                .also_write_legacy_log(false),
+        ],
         output_directory: &output_dir,
         batch_queue_size: 64,
     };
@@ -272,7 +288,7 @@ fn main() {
         &schedule,
         &settings,
         &train_loader,
-        Some(&val_loader), // None
+        &[val_10m_loader, val_100m_loader, val_full_loader],
     );
 
 }

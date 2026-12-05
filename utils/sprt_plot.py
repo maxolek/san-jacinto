@@ -170,6 +170,5 @@ class LivePlotter:
                 self._flush_render()
             self.fig.canvas.flush_events()
 
-    def show_final(self):
-        self.plt.ioff()
-        self.plt.show()
+    def close(self):
+        self.plt.close(self.fig)

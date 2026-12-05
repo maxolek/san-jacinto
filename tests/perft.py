@@ -269,7 +269,9 @@ def main(args=None):
     cnxn.row_factory = sqlite3.Row
 
     # the engine's build (binary + net hash), registered if new
-    engine_id = etl.resolve_engine(cnxn, args.engine)
+    engine_id = getattr(args, "engine_id", None)
+    if engine_id is None:
+        engine_id = etl.resolve_engine(cnxn, args.engine)
 
     experiment_id = etl.start_experiment(
         cnxn,

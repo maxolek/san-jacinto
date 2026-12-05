@@ -431,6 +431,13 @@ MIGRATIONS = [
         table="match_results",
         columns=_nullable([("penta_wl", "INTEGER")]),
     ),
+    Migration(
+        id="2026_11_22_search_uci_stats",
+        description="search selective depth, UCI hashfull (permille), and effective branching factor; legacy qdepth is not backfilled",
+        db="raw",
+        table="searches",
+        columns=_nullable([("seldepth", "INTEGER"), ("hashfull", "INTEGER"), ("ebf", "REAL")]),
+    ),
 ]
 
 

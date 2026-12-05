@@ -197,7 +197,7 @@ SELECT
     CAST(pf.pos_tactical AS DOUBLE) AS pos_tactical,
     CAST(pf.pos_positional AS DOUBLE) AS pos_positional,
     CAST(m.completed_depth AS INTEGER) AS depth,
-    CAST(m.max_qdepth AS INTEGER) AS seldepth,
+    CAST(m.max_seldepth AS INTEGER) AS seldepth,
     CAST(m.total_nodes AS DOUBLE) AS nodes,
     CAST(m.total_qnodes AS DOUBLE) AS qnodes,
     CAST(m.total_time_ms AS DOUBLE) AS time_ms,

@@ -106,7 +106,7 @@ DEFAULT_PARAMS = {
         "integer": True,
     },
     "r_lmr_denom": {
-        "value": 314, "min": 100, "max": 600,
+        "value": 314, "min": 100, "max": 500,
         "sigma0": 20,
         "integer": True,
     },

@@ -37,7 +37,7 @@ export async function resolveDataSource(pageURL, baseURL, { fetcher = fetch, dev
   } catch {
     throw new Error('The published data description is invalid.');
   }
-  if (manifest?.schema_version !== 1 ||
+  if (manifest?.schema_version !== 2 ||
       !/^[a-f0-9]{64}$/.test(manifest.sha256) ||
       manifest.snapshot !== `snapshots/${manifest.sha256}.duckdb` ||
       !Number.isSafeInteger(manifest.size_bytes) || manifest.size_bytes <= 0 ||

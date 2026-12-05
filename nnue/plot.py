@@ -5,15 +5,18 @@ Plot Bullet NNUE training metrics.
 Source: a net's output directory. The bullet fork (libs/bullet) saves each
 checkpoint as <output>/<net_id>-<superbatch>/ and writes the loss record of the
 running stage into it:
-    log.txt       training loss     "superbatch,batch,loss" (every 32 batches)
-    val_log.txt   validation loss   "superbatch,batch,loss" (every validation)
-(train.txt / val.txt are accepted too). A legacy metrics.csv
+    log.txt             training loss     "superbatch,batch,loss" (every 32 batches)
+    val_log_10m.txt     10M validation    (every superbatch)
+    val_log_100m.txt    100M validation   (every 10 superbatches)
+    val_log_full.txt    full validation   (every 100 superbatches)
+val_log.txt is retained for best-checkpoint tracking and older runs. Legacy
+train.txt / val.txt and metrics.csv
 (unix_time,superbatch,batch,split,loss) can still be plotted directly.
 
 Dashboard:
     1. Training loss
     2. Learning-rate schedule
-    3. Validation loss / best validation
+    3. 10M, 100M, and full validation losses
     4. Validation - training loss gap
 
 The plot can be used standalone or through nnue/train.py. Losses appear when a
@@ -23,6 +26,7 @@ checkpoint is saved (every --save-rate superbatches).
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 import csv
 import math
 import os
@@ -57,9 +61,6 @@ class PlotConfig:
     initial_lr: float | None = None
     final_lr: float | None = None
     final_superbatch: int | None = None
-
-    wdl_start: float | None = None
-    wdl_end: float | None = None
 
     batch_size: int | None = None
     batches_per_superbatch: int | None = None
@@ -100,7 +101,7 @@ def create_dashboard(figsize: Tuple[float, float] = (16, 10)):
         "loss": fig.add_subplot(gs[0, 0]),
         "validation": fig.add_subplot(gs[0, 1]),
         "lr": fig.add_subplot(gs[1, 0]),
-        "wdl": fig.add_subplot(gs[1, 1]),
+        "gap": fig.add_subplot(gs[1, 1]),
         "info": fig.add_subplot(gs[2, :]),
     }
 
@@ -145,7 +146,10 @@ def _moving_average(ys: List[float], k: int) -> List[float]:
 
 
 TRAIN_LOGS = ("log.txt", "train.txt")
-VAL_LOGS = ("val_log.txt", "val.txt")
+VALIDATION_LOGS = {
+    "val_100m": ("val_log_100m.txt",),
+    "val_full": ("val_log_full.txt",),
+}
 _LOG_CACHE: Dict[str, Tuple[Tuple[int, int], List[Tuple[int, int, float]]]] = {}
 
 
@@ -225,22 +229,38 @@ def load_checkpoint_logs(
         if superbatch >= covered_from:
             continue
         train_path = _first_existing(path, TRAIN_LOGS)
-        val_path = _first_existing(path, VAL_LOGS)
-        if train_path is None and val_path is None:
+        validation_paths = {
+            split: _first_existing(path, names)
+            for split, names in VALIDATION_LOGS.items()
+        }
+        routine_path = _first_existing(path, ("val_log_10m.txt",))
+        if routine_path is not None:
+            validation_paths["val_10m"] = routine_path
+        else:
+            validation_paths["val"] = _first_existing(path, ("val_log.txt", "val.txt"))
+        log_paths = [train_path, *validation_paths.values()]
+        log_paths = [log_path for log_path in log_paths if log_path is not None]
+        if not log_paths:
             continue
         if since is not None and superbatch >= start_superbatch:
-            newest = max(os.path.getmtime(p) for p in (train_path, val_path) if p)
+            newest = max(os.path.getmtime(p) for p in log_paths)
             if newest < since - 1:
                 continue
         train = _read_loss_log(train_path) if train_path else []
-        val = _read_loss_log(val_path) if val_path else []
-        if not train and not val:
+        records_by_split = [("train", train)]
+        records_by_split.extend(
+            (split, _read_loss_log(log_path))
+            for split, log_path in validation_paths.items()
+            if log_path is not None
+        )
+        all_records = [record for _, records in records_by_split for record in records]
+        if not all_records:
             continue
-        for split, records in (("train", train), ("val", val)):
+        for split, records in records_by_split:
             for sb, batch, loss in records:
                 if sb < covered_from:
                     rows.setdefault((split, sb, batch), loss)
-        covered_from = min(covered_from, min(r[0] for r in train + val))
+        covered_from = min(covered_from, min(record[0] for record in all_records))
         if covered_from <= 1:
             break
     if not rows:
@@ -423,7 +443,7 @@ def _latest(series: Series, split: str) -> Tuple[float, float] | None:
 
 
 def _best_validation(series: Series) -> Tuple[float, float] | None:
-    points = series.get("val")
+    points = series.get("val_10m", series.get("val"))
     if not points:
         return None
     return min(points, key=lambda p: p[1])
@@ -720,84 +740,50 @@ def _draw_lr(ax, series: Series, config: PlotConfig | None, stages) -> None:
     _draw_stages(ax, stages)
 
 
-def _draw_wdl(ax, series: Series, config: PlotConfig | None, stages) -> None:
-    ax.clear()
-
-    if config is None or config.wdl_start is None:
-        ax.text(
-            0.5,
-            0.5,
-            "WDL configuration unavailable",
-            ha="center",
-            va="center",
-            transform=ax.transAxes,
-        )
-        ax.set_title("WDL target")
-        return
-
-    latest_points = _all_points(series)
-
-    max_x = (
-        max(x for x, _ in latest_points)
-        if latest_points
-        else 1.0
-    )
-
-    final_sb = _global_stage_end(stages, series, config)
-
-    end = (
-        config.wdl_end
-        if config.wdl_end is not None
-        else config.wdl_start
-    )
-
-    def wdl_at(x: float) -> float:
-        # Same curriculum-wide taper as nnue/v2.rs and v3.rs (CurriculumWDL).
-        progress = min(1.0, max(0.0, (x - 1) / max(1.0, final_sb - 1)))
-        return config.wdl_start + (end - config.wdl_start) * progress
-
-    xs = [
-        final_sb * i / 100
-        for i in range(101)
-    ]
-
-    ys = [wdl_at(x) for x in xs]
-
-    ax.plot(
-        xs,
-        ys,
-        linewidth=2,
-        label="WDL schedule",
-    )
-
-    current = wdl_at(max_x)
-
-    ax.scatter(
-        [max_x],
-        [current],
-        s=45,
-        zorder=5,
-        label=f"current: {current:.4f}",
-    )
-
-    ax.set_xlim(0.5, final_sb + 1)
-    _set_integer_x_axis(ax)
-
-    ax.set_xlabel("superbatch")
-    ax.set_ylabel("WDL target")
-    ax.set_title("WDL schedule")
-    ax.grid(True, alpha=0.3)
-    ax.legend(loc="best", fontsize=8)
-
-    _draw_stages(ax, stages)
-
-
 def _draw_validation(ax, series: Series, config: PlotConfig | None, stages) -> None:
     ax.clear()
 
-    points = series.get("val", [])
+    curves = (
+        ("val_10m", "10M (every superbatch)"),
+        ("val_100m", "100M (every 10 superbatches)"),
+        ("val_full", "Full (every 100 superbatches)"),
+        ("val", "Validation (legacy)"),
+    )
+    all_points = []
+    plotted = False
 
-    if not points:
+    for index, (split, label) in enumerate(curves):
+        points = series.get(split, [])
+        if not points:
+            continue
+
+        plotted = True
+        all_points.extend(points)
+        xs = [x for x, _ in points]
+        ys = [y for _, y in points]
+        color = _stage_color(index)
+        ax.plot(
+            xs,
+            ys,
+            color=color,
+            marker="o",
+            markersize=3,
+            linewidth=1.5,
+            label=label,
+        )
+
+        best_x, best_y = min(points, key=lambda point: point[1])
+        ax.scatter([best_x], [best_y], color=color, marker="*", s=90, zorder=5)
+        ax.annotate(
+            f"{label.split(' ')[0]} best {best_y:.5f}",
+            xy=(best_x, best_y),
+            xytext=(8, 8 + 12 * index),
+            textcoords="offset points",
+            fontsize=8,
+            color=color,
+        )
+
+    if not plotted:
         ax.text(
             0.5,
             0.5,
@@ -809,47 +795,13 @@ def _draw_validation(ax, series: Series, config: PlotConfig | None, stages) -> N
         ax.set_title("Validation loss")
         return
 
-    xs = [x for x, _ in points]
-    ys = [y for _, y in points]
-
-    ax.plot(
-        xs,
-        ys,
-        marker="o",
-        markersize=3,
-        linewidth=1.5,
-        label="validation",
-    )
-
-    best_x, best_y = min(points, key=lambda p: p[1])
-
-    ax.scatter(
-        [best_x],
-        [best_y],
-        marker="*",
-        s=120,
-        zorder=5,
-        label=f"best: {best_y:.5f}",
-    )
-
-    ax.annotate(
-        f"best {best_y:.5f}",
-        xy=(best_x, best_y),
-        xytext=(8, 8),
-        textcoords="offset points",
-        fontsize=9,
-    )
-
     ax.set_xlabel("superbatch")
     ax.set_ylabel("validation loss")
     ax.set_title("Validation loss")
     ax.grid(True, alpha=0.3)
     ax.legend(loc="best", fontsize=8)
 
-    # Clip to the 1st-99th percentile of validation loss instead of plain
-    # autoscale, so an early noisy/high eval point doesn't set the axis
-    # ceiling and flatten the rest of the curve.
-    _set_percentile_ylim(ax, points)
+    _set_percentile_ylim(ax, all_points)
 
     _draw_stages(ax, stages)
     _set_global_x_scale(ax, stages, series, config)
@@ -859,9 +811,14 @@ def _draw_gap(ax, series: Series, config: PlotConfig | None, stages) -> None:
     ax.clear()
 
     train = series.get("train", [])
-    val = series.get("val", [])
+    curves = (
+        ("val_10m", "10M (every superbatch)"),
+        ("val_100m", "100M (every 10 superbatches)"),
+        ("val_full", "Full (every 100 superbatches)"),
+        ("val", "Validation (legacy)"),
+    )
 
-    if not train or not val:
+    if not train or not any(series.get(split) for split, _ in curves):
         ax.text(
             0.5,
             0.5,
@@ -873,25 +830,7 @@ def _draw_gap(ax, series: Series, config: PlotConfig | None, stages) -> None:
         ax.set_title("Validation − training gap")
         return
 
-    xs: List[float] = []
-    gaps: List[float] = []
-
-    train_points = train
-    val_points = val
-
-    for i, (_, vy) in enumerate(val_points):
-        if len(val_points) == 1:
-            train_index = len(train_points) - 1
-        else:
-            train_index = round(
-                i * (len(train_points) - 1)
-                / (len(val_points) - 1)
-            )
-
-        tx, ty = train_points[train_index]
-
-        xs.append(tx)
-        gaps.append(vy - ty)
+    train_xs = [x for x, _ in train]
 
     ax.axhline(
         0.0,
@@ -899,14 +838,25 @@ def _draw_gap(ax, series: Series, config: PlotConfig | None, stages) -> None:
         alpha=0.5,
     )
 
-    ax.plot(
-        xs,
-        gaps,
-        marker="o",
-        markersize=3,
-        linewidth=1.5,
-        label="val - train",
-    )
+    for index, (split, label) in enumerate(curves):
+        points = series.get(split, [])
+        if not points:
+            continue
+        xs = []
+        gaps = []
+        for vx, vy in points:
+            train_index = max(0, bisect_right(train_xs, vx) - 1)
+            xs.append(vx)
+            gaps.append(vy - train[train_index][1])
+        ax.plot(
+            xs,
+            gaps,
+            color=_stage_color(index),
+            marker="o",
+            markersize=3,
+            linewidth=1.5,
+            label=f"{label} - train",
+        )
 
     ax.set_xlabel("superbatch")
     ax.set_ylabel("loss difference")
@@ -967,16 +917,6 @@ def _draw_info(
         if config.final_superbatch is not None:
             left_lines.append(
                 f"Final superbatch: {config.final_superbatch}"
-            )
-
-        if config.wdl_start is not None:
-            left_lines.append(
-                f"WDL start: {config.wdl_start:g}"
-            )
-
-        if config.wdl_end is not None:
-            left_lines.append(
-                f"WDL end: {config.wdl_end:g}"
             )
 
     right_lines = []
@@ -1095,12 +1035,7 @@ def render(
         stages,
     )
 
-    _draw_wdl(
-        axes["wdl"],
-        series,
-        config,
-        stages,
-    )
+    _draw_gap(axes["gap"], series, config, stages)
 
     _draw_validation(
         axes["validation"],

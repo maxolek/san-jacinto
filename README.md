@@ -139,7 +139,7 @@ tests/
 ├── bench.py
 ├── compare.py
 ├── perft.py
-├── sprt.py          SPRT (pentanomial); --tc / --time / --depth / --nodes, --threads, --tb
+├── sprt.py          SPRT (pentanomial); --tc / --time / --depth / --nodes, --threads[-a/-b], --tb
 ├── smp.py           Lazy SMP strength: Elo of 2 vs 1, 4 vs 2 threads ... (fixed length)
 ├── tournament.py    progression test: gauntlet vs earlier versions, global rating refit
 ├── mistakes.py      mine past mistakes (Stockfish-verified) into an EPD suite
@@ -148,7 +148,7 @@ tests/
 ```
 
 - **Fixed nodes** (`--nodes N` in sprt, sts and both tuners) take hardware speed out of eval/NNUE tests. Every engine is checked first: one that ignores `go nodes` is refused, because the test would silently measure something else. Tomahawk has no node limit yet; `SearchLimits` only knows time and depth.
-- **SMP:** `python -m tests.smp --engine X --threads 1 2 4 --tc 10+0.1 --pairs 200` measures what threads are worth. To check that a search patch still helps with threads, run the SPRT multi-threaded: `--threads 4`, or `release.py --sprt_threads 1 4` to gate at both.
+- **SMP:** `python -m tests.smp --engine X --threads 1 2 4 --tc 10+0.1 --pairs 200` measures what threads are worth. To compare a multi-threaded candidate against a single-threaded baseline, use SPRT `--threads-a 4 --threads-b 1`; `--threads 4` sets both engines to four threads. `release.py --sprt_threads 1 4` gates at both shared thread counts.
 - **Progression** (`tests/tournament.py`, `release.py --tournament`):
   - The candidate plays a fixed number of opening pairs against each earlier version; `--round-robin` also plays the opponents against each other.
   - Each pairing is reported as pentanomial Elo with a 95% interval, and the global fit is redone with the new games.
@@ -164,10 +164,10 @@ tests/
 
 ### CPU pinning
 
-Games (SPRT, tournaments, tuning) are pinned to CPUs by default. Each concurrent game gets its own slot: `--threads` CPUs (default 1), taken in the order Tomahawk's `Affinity` code reports on `uci` (P-cores first, SMT siblings last). Both engines of a game take turns on the same CPUs. Inside the slot, the engine places its own search threads.
+Games (SPRT, tournaments, tuning) are pinned to CPUs by default. Each concurrent game gets its own slot: for SPRT, enough CPUs for the higher of the two engine thread counts (`--threads` sets both; `--threads-a` and `--threads-b` override per engine). CPUs are taken in the order Tomahawk's `Affinity` code reports on `uci` (P-cores first, SMT siblings last). Both engines of a game take turns on the same CPUs. Inside the slot, the engine places its own search threads.
 
 - **One thread:** fastchess `-use-affinity` pins each game to one CPU.
-- **More threads** (SPRT `--threads N`): each slot runs its own fastchess process, started on the slot's CPUs, and both engines inherit them. fastchess 1.8.2 can only pin one CPU per game.
+- **More threads** (SPRT): each slot runs its own fastchess process, started on enough CPUs for the higher per-engine thread count, and both engines inherit that slot. fastchess 1.8.2 can only pin one CPU per game.
 - **Unpinned:** builds that don't report their CPU order (they pin themselves at startup) and macOS run unpinned. `--no-pin` turns pinning off. Unpinned multi-threaded SPRT games run the engines with `Affinity=none`.
 - **Concurrent runs** pin to different CPUs: each run claims its CPUs with a lock file under the (per-user) temp folder, held by the run's Python process until the run ends. If you kill only `python.exe`, also end its `fastchess` processes; they keep running and would share CPUs with the next run. To give a run a specific part of the machine, start it restricted to those CPUs, e.g. `start /affinity F0 python -m tests.sprt ...` or `taskset -c 4-7 python -m tests.sprt ...`.
 

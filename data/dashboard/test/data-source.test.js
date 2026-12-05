@@ -13,7 +13,7 @@ test('snapshots are opened with range reads that tolerate GitHub Pages HEAD resp
 
 const page = 'https://example.org/san-jacinto/';
 const digest = 'a'.repeat(64);
-const manifest = { schema_version: 1, sha256: digest, snapshot: `snapshots/${digest}.duckdb`,
+const manifest = { schema_version: 2, sha256: digest, snapshot: `snapshots/${digest}.duckdb`,
   size_bytes: 1000, exported_at: '2026-09-09T12:00:00Z', row_counts: {search_stats: 10} };
 const response = value => async () => new Response(JSON.stringify(value), {headers:{'content-type':'application/json'}});
 
@@ -49,7 +49,7 @@ test('missing publication is an error in production and a file picker in develop
 test('rejects malformed manifests and snapshot paths outside the publication', async () => {
   for (const value of [null, {}, {...manifest,snapshot:'https://unrelated.example/db.duckdb'},
     {...manifest,snapshot:'../db.duckdb'}, {...manifest,size_bytes:0}, {...manifest,exported_at:'bad'},
-    {...manifest,row_counts:{search_stats:0}}]) {
+    {...manifest,row_counts:{search_stats:0}}, {...manifest,schema_version:1}]) {
     await assert.rejects(resolveDataSource(page,page,{fetcher:response(value)}), /invalid/);
   }
 });

@@ -43,7 +43,16 @@ class SprtArguments(unittest.TestCase):
     def test_every_field_is_an_sprt_flag(self):
         ns = release._sprt_namespace(release_args(), 1, tc="10+0.1")
         flags = set(vars(sprt.build_parser().parse_args([])))
-        self.assertEqual(set(vars(ns)) - flags, {"params"})  # params: resolve_args merges it with --param
+        self.assertEqual(set(vars(ns)) - flags, {"params", "engine_a_id", "engine_b_id"})
+        self.assertIsNone(ns.engine_a_id)
+        self.assertIsNone(ns.engine_b_id)
+
+    def test_release_engine_ids_are_forwarded_to_sprt(self):
+        args = release_args()
+        args.prod_engine_id = 12
+        args.base_engine_id = 34
+        ns = release._sprt_namespace(args, 1, tc="10+0.1")
+        self.assertEqual((ns.engine_a_id, ns.engine_b_id), (12, 34))
 
     def test_the_namespace_means_what_the_sprt_flags_mean(self):
         args = release_args("--sprt_tc", "5+0.05", "--sprt_threads", "1", "4", "--concurrency", "3",
@@ -58,6 +67,47 @@ class SprtArguments(unittest.TestCase):
         self.assertTrue(resolved.log and resolved.plot and not resolved.no_db)
         self.assertEqual(resolved.pairs_per_job, 4)  # sprt's own default
         self.assertEqual(resolved.results_dir, sprt.RESULTS_DIR)
+
+    def test_release_engine_ids_are_forwarded_to_perft_and_sts(self):
+        args = release_args("--perft", "--sts_files", "suite.epd")
+        args.prod_engine_id = 12
+        args.dev_engine_id = 34
+        with mock.patch.object(release.perft, "main") as perft_main, \
+                mock.patch.object(release.sts, "main") as sts_main, \
+                contextlib.redirect_stdout(io.StringIO()):
+            release.run_perft(args)
+            release.run_sts(args)
+
+        self.assertEqual(perft_main.call_args.args[0].engine_id, 12)
+        self.assertEqual(sts_main.call_args.args[0].engine_id, 34)
+
+
+class ReleasePlan(unittest.TestCase):
+    def test_plan_lists_builds_and_selected_checks_before_work(self):
+        args = release_args(
+            "--small-net", "--nnue-file", "weights/custom.bin",
+            "--perft", "--perft_positions", "positions/perft.epd", "--perft_depth", "6",
+            "--sprt", "--base_engine", "baseline.exe", "--sprt_tc", "15+0.15",
+            "--sprt_threads", "1", "4", "--sprt_games", "400",
+            "--sts_files", "suites/one", "suites/two.epd", "--sts_depth", "9",
+            "--tournament", "--tournament_tc", "blitz", "rapid", "--tournament_games", "20",
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            release.print_release_plan(args)
+        plan = output.getvalue()
+
+        self.assertIn("Builds: DEV and Prod, version 9.9.9", plan)
+        self.assertIn("Network: small; weights:", plan)
+        self.assertIn("PERFT: Prod engine vs Stockfish; positions positions/perft.epd; depth 6; "
+                      "uses all CPUs allowed by engine affinity", plan)
+        self.assertIn("SPRT: Prod candidate vs base.exe; time control 15+0.15", plan)
+        self.assertIn("Baseline: base.exe; concurrency=2; pinned=True", plan)
+        self.assertIn("Threads: 1, 4", plan)
+        self.assertIn("STS: DEV engine; 9 plies", plan)
+        self.assertIn("  suites/one\n  suites/two.epd", plan)
+        self.assertIn("Tournament: DEV candidate vs 1 earlier DB engine(s)", plan)
+        self.assertLess(plan.index("RELEASE PLAN"), plan.index("Builds:"))
 
     def test_run_sprt_passes_the_one_limit_given_and_gates_only_their_tc(self):
         calls = []

@@ -139,6 +139,16 @@ without writing. The migrations so far:
 | `2026_10_15_games_plies` | `games.plies` (plies the engine logged) |
 | `2026_10_15_telemetry_loads` | `telemetry_loads` |
 | `2026_10_25_match_results_penta_wl` | `match_results.penta_wl` |
+| `2026_11_22_search_uci_stats` | `searches.seldepth`, `searches.hashfull`, `searches.ebf` |
+
+`seldepth` is the maximum search ply reached, including quiescence search;
+`hashfull` is UCI's 0–1000 permille hash-table fullness; `ebf` is the engine's
+nodes-per-completed-depth estimate. `qdepth` is a legacy column retained in the
+additive raw schema for compatibility with existing databases and historical rows.
+Current engine logs and analytics use `seldepth` instead; no new `qdepth` value is
+written. Existing `qdepth` values are not copied into `seldepth`, because they did
+not capture every node reached by the search. Public snapshot schema version 2
+publishes the new fields and no longer publishes the legacy `qdepth` fields.
 
 ### Columns and tables added by migrations
 

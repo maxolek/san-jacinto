@@ -39,10 +39,11 @@ ANALYTICS_TABLES = {
                   "opening_book", *(n for n, _ in SPRT_PENTANOMIAL_COLUMNS)),
     "sts_runs": ("id", "experiment_id", "suite", "position_name", "position_type", "fen", "move_is_correct"),
     "search_stats": ("id", "engine_id", "game_id", "sts_id", "fen", "ply", "time_ms", "eval", "completed_depth",
-                     "depth", "qdepth", "move", "nodes", "qnodes", "tt_stores", "tt_hits", "fail_highs",
+                     "depth", "seldepth", "hashfull", "ebf", "move", "nodes", "qnodes", "tt_stores", "tt_hits",
+                     "fail_highs",
                      "fail_lows", "nmp", "nmp_failhigh", "sf_eval", "sf_best_move", "sf_pv",
                      "sf_depth", "sf_multipv", "sf_move_rank", "sf_move_eval"),
-    "iterative_deepening_stats": ("search_id", "depth", "qdepth", "time_ms", "eval", "move", "nodes", "qnodes",
+    "iterative_deepening_stats": ("search_id", "depth", "time_ms", "eval", "move", "nodes", "qnodes",
                                   "tt_hits", "fail_highs"),
     "search_tree_stats": ("search_id", "depth", "nodes", "qnodes", "fail_highs", "fail_lows", "nmp"),
     "search_timings": ("search_id", "function", "total_time_ms", "num_calls"),
@@ -53,7 +54,8 @@ ANALYTICS_TABLES = {
 
 # Columns the views must expose (they may expose more).
 VIEW_COLUMNS = {
-    "search_metrics": ("search_id", "engine_id", "game_id", "fen", "ply", "completed_depth", "total_nodes",
+    "search_metrics": ("search_id", "engine_id", "game_id", "fen", "ply", "completed_depth", "max_seldepth",
+                       "hashfull", "ebf", "total_nodes",
                        "total_time_ms", "nps", "qratio", "tt_hit_ratio", "fail_high_ratio", "eval", "eval_cp",
                        "mate", "mate_plies", "sf_eval", "sf_eval_cp", "eval_diff", "best_move_match",
                        "sf_move_rank", "sf_move_eval", "sf_cp_loss", "engine_move_rank",

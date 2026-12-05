@@ -55,6 +55,8 @@ def openings(path):
 class Parameters(unittest.TestCase):
     def test_the_defaults_a_selection_and_a_file(self):
         self.assertEqual(set(cmaes.load_params()), set(cmaes.DEFAULT_PARAMS))
+        denom = cmaes.load_params()["r_lmr_denom"]
+        self.assertEqual((denom["min"], denom["max"]), (100, 500))
         self.assertEqual(list(cmaes.load_params(["aspiration_window", "r_nmp"])), ["aspiration_window", "r_nmp"])
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "params.json"

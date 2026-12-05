@@ -50,14 +50,15 @@ BASE_SCHEMA = {
 CURRENT_SEARCH = {
     "engine_id": "1.0", "instance_id": 7, "type": "search", "session": 1, "game_uuid": "g1", "search_uuid": "s1",
     "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", "ply": 0, "nodes": 5000, "qnodes": 900,
-    "max_depth": 2, "max_qdepth": 6, "completed_depth": 2, "time_ms": 15, "root_eval": 25, "best_move": "e2e4",
+    "max_depth": 2, "max_seldepth": 6, "hashfull": 20, "ebf": 3.2,
+    "completed_depth": 2, "time_ms": 15, "root_eval": 25, "best_move": "e2e4",
     "principal_variation": ["e2e4", "e7e5"], "tt_hits": 40, "tt_returns": 31, "tt_stores": 60, "tt_fill": 0.02,
     "tt_overwritten": 3, "fail_highs": 70, "fail_lows": 20, "fail_high_index": [50, 10, 5, 3, 1, 1],
     "delta_prunes": 4, "see_prunes": 12, "aspiration_fail_low_researches": 1, "aspiration_fail_high_researches": 2,
     "pvs_researches_depth": 8, "pvs_researches_full": 5, "pvs_researches_root": 1, "nmp": 9, "nmp_failhigh": 6,
     "rfp": 14, "futility_prune": 17,
     "itdepth_time_ms": [3, 12], "itdepth_eval": [20, 25], "itdepth_move": ["d2d4", "e2e4"],
-    "itdepth_nodes": [1000, 4000], "itdepth_qnodes": [100, 800], "itdepth_qdepth": [3, 6],
+    "itdepth_nodes": [1000, 4000], "itdepth_qnodes": [100, 800],
     "itdepth_tthits": [10, 30], "itdepth_tt_returns": [8, 23], "itdepth_ttstores": [15, 45],
     "itdepth_fail_highs": [20, 50], "itdepth_fail_lows": [5, 15], "itdepth_fh_index": [[15, 3, 1, 1, 0, 0], [35, 7, 4, 2, 1, 1]],
     "itdepth_aspiration_failhigh_researches": [0, 2], "itdepth_aspiration_faillow_researches": [0, 1],
@@ -157,14 +158,16 @@ class RawSchemaTest(TempDirTest):
         old.execute("ALTER TABLE searches DROP COLUMN completed_depth")
         old.execute("ALTER TABLE searches DROP COLUMN pvs_researches")
         old.execute("INSERT INTO engines (name, version) VALUES ('old', '0.1')")
-        old.execute("INSERT INTO searches (engine_id, fen, nodes, nmp_fail) VALUES (1, 'startpos', 123, 7)")
+        old.execute("INSERT INTO searches (engine_id, fen, nodes, nmp_fail, qdepth) "
+                    "VALUES (1, 'startpos', 123, 7, 9)")
         old.execute("INSERT INTO searches_by_iteration (search_id, depth, nodes, nmp_fail) VALUES (1, 1, 50, 2)")
         old.commit()
         _, out = quietly(ensure_schema, old)  # what every program does when it opens the database
         self.assertIn("schema upgraded", out)
         self.assertEqual(schema(old), schema(self.init("fresh")))
         self.assertEqual(old.execute("SELECT nodes, nmp_failhigh, completed_depth, pvs_researches, tt_returns, "
-                                     "extra_fields FROM searches").fetchall(), [(123, 7, None, None, None, None)])
+                                     "extra_fields, qdepth, seldepth, hashfull, ebf FROM searches").fetchall(),
+                         [(123, 7, None, None, None, None, 9, None, None, None)])
         self.assertEqual(old.execute("SELECT nodes, nmp_failhigh FROM searches_by_iteration").fetchall(), [(50, 2)])
         self.assertEqual(quietly(ensure_schema, old)[1], "")
 
@@ -392,10 +395,12 @@ class NewStatisticTest(TempDirTest):
         self.assertNotIn("[ETL]", out)
         r = CURRENT_SEARCH
         self.assertEqual(self.cnxn.execute(
-            "SELECT tt_returns, pvs_researches_depth, pvs_researches_full, pvs_researches_root, rfp, futility_prune, "
+            "SELECT seldepth, hashfull, ebf, tt_returns, pvs_researches_depth, pvs_researches_full, "
+            "pvs_researches_root, rfp, futility_prune, "
             "pvs_researches, extra_fields FROM searches").fetchone(),
-            (r["tt_returns"], r["pvs_researches_depth"], r["pvs_researches_full"], r["pvs_researches_root"],
-             r["rfp"], r["futility_prune"], None, None))  # the combined count is no longer logged: NULL, not 0
+            (r["max_seldepth"], r["hashfull"], r["ebf"], r["tt_returns"], r["pvs_researches_depth"],
+             r["pvs_researches_full"], r["pvs_researches_root"], r["rfp"], r["futility_prune"], None, None))
+        self.assertIsNone(self.cnxn.execute("SELECT qdepth FROM searches").fetchone()[0])
         self.assertEqual(self.cnxn.execute(
             "SELECT depth, tt_returns, rfp, futility_prune, pvs_researches_depth, pvs_researches, tt_fill "
             "FROM searches_by_iteration ORDER BY depth").fetchall(),

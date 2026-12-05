@@ -5,8 +5,9 @@ Training wrapper around the bullet Rust trainer (the fork in libs/bullet).
 Primary purpose: make long training runs visual-friendly. It launches the
 training script, tees its (colourful) output to your console and a log file,
 and shows a live-updating loss plot fed by the loss logs bullet writes into
-every checkpoint (<net>/<net_id>-<superbatch>/log.txt and val_log.txt), so the
-plot advances each time a checkpoint is saved (--save-rate).
+every checkpoint (<net>/<net_id>-<superbatch>/log.txt and tiered validation
+logs), so the plot advances each time a checkpoint is saved (--save-rate).
+The 10M series also remains in val_log.txt for best-checkpoint tracking.
 
 Training scripts: --example NAME runs `cargo run --release --example NAME` in
 libs/bullet. The fork registers san-jacinto's scripts nnue/v2.rs and
@@ -32,7 +33,7 @@ Multi-dataset (curriculum) runs:
     superbatch number. Every stage receives the same `lr_start`, `lr_final`,
     and `lr_final_superbatch` (the final superbatch of the curriculum), and the
     WDL blend tapers over the same global range (`wdl_final_superbatch`), so
-    both follow one curve across all stages, matching the dashboard.
+    both follow one curve across all stages.
     `superbatches` accepts one shared length or one length per dataset stage.
     --superbatch-start N resumes a run from checkpoint N-1.
 
@@ -182,15 +183,11 @@ def build_plot_config(args, train_data, val_data, final_superbatch):
     import plot
 
     initial_lr, final_lr = resolve_lr_bounds(args)
-    wdl_start, wdl_end = effective_wdl(args)
 
     return plot.PlotConfig(
         initial_lr=initial_lr,
         final_lr=final_lr,
         final_superbatch=final_superbatch,
-
-        wdl_start=wdl_start,
-        wdl_end=wdl_end,
 
         batch_size=args.batch_size if args.batch_size is not None else 16_384,
         batches_per_superbatch=args.batches if args.batches is not None else 6104,

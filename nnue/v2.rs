@@ -97,7 +97,7 @@ fn main() {
     let _save_rate          = env_usize("save_rate", 10);
     let _batch_size         = env_usize("batch_size", 16_384);
     let _batches            = env_usize("batches", 6104);
-    let _threads            = env_usize("threads", 4);
+    let _threads            = env_usize("threads", 16);
 
     const NUM_INPUT_BUCKETS: usize = get_num_buckets(&BUCKET_LAYOUT);
     const NUM_OUTPUT_BUCKETS: usize = 8;
@@ -204,8 +204,8 @@ fn main() {
         SfBinpackLoader::new(
             &val_path,
             256,
-            _threads/2,
-            val_filter,
+            _threads,
+            train_filter,
         );
 
     // ========================================================
@@ -214,11 +214,7 @@ fn main() {
 
     let settings = LocalSettings {
         threads: _threads,
-        test_set: None, Some(
-            TestDataset::at(&val_path)
-            .freq(0) // 0 = validate once, at the end of every superbatch
-            .positions(150_000_000), // validation sample (256 batches of 16_384), drawn once from val_data at startup
-        ), 
+        validation_sets: vec![TestDataset::at(&val_path).freq(0)],
         output_directory: &output_dir,
         batch_queue_size: 64,
     };
@@ -242,10 +238,10 @@ fn main() {
     }
 
     trainer.run(
-        &schedule, 
-        &settings, 
+        &schedule,
+        &settings,
         &train_loader,
-        Some(&val_loader), // None
+        &[val_loader],
     );
 
 }

@@ -50,6 +50,10 @@ class Game:
 
 
 class Schedules(unittest.TestCase):
+    def test_default_lmr_denom_range_matches_engine_limit(self):
+        cfg = spsa.load_params()["r_lmr_denom"]
+        self.assertEqual((cfg["min"], cfg["max"]), (100, 500))
+
     def test_gains_follow_the_published_conventions(self):
         schedule = spsa.Schedule(8000)
         cfg = {"c_end": 4.0}

@@ -19,8 +19,9 @@ export function searchBase() {
   const env = envOf('m', T);
   const c = (name, expr = `m.${name}`) => (has(T, name) ? `${expr}::DOUBLE` : 'NULL::DOUBLE');
   return `SELECT m.engine_id, ${env.core} AS core_type, m.game_id, m.search_id, ${c('ply')} AS ply,
-      ${c('completed_depth')} AS depth, ${c('max_qdepth')} AS seldepth, ${c('total_nodes')} AS nodes,
+      ${c('completed_depth')} AS depth, ${c('max_seldepth')} AS seldepth, ${c('total_nodes')} AS nodes,
       ${c('total_qnodes')} AS qnodes, ${c('total_time_ms')} AS time_ms, ${c('nps')} AS nps,
+      ${c('hashfull')} AS hashfull, ${c('ebf')} AS engine_ebf,
       CASE WHEN abs(m.eval) < 99000 THEN m.eval::DOUBLE END AS eval_cp,
       ${c('total_tt_hits')} AS tt_hits, ${c('total_fail_highs')} AS fail_highs, ${c('total_fh_index_0')} AS fh0,
       ${c('nmp')} AS nmp, ${c('nmp_failhigh')} AS nmp_fh, ${c('total_see_prunes')} AS see, ${c('total_delta_prunes')} AS delta,

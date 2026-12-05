@@ -80,7 +80,7 @@ RESULTS_DIR = PROJECT_ROOT / "logs" / "spsa_results"
 DEFAULT_PARAMS = {
     "r_nmp":                    {"value": 3,    "min": 2,    "max": 5,    "c_end": 0.5, "integer": True},
     "r_lmr_const":              {"value": 99,   "min": 30,   "max": 200,  "c_end": 8,   "integer": True},  # x100
-    "r_lmr_denom":              {"value": 314,  "min": 100,  "max": 600,  "c_end": 25,  "integer": True},  # x100
+    "r_lmr_denom":              {"value": 314,  "min": 100,  "max": 500,  "c_end": 25,  "integer": True},  # x100
     "lmr_depth_threshold":      {"value": 3,    "min": 1,    "max": 8,    "c_end": 0.5, "integer": True},
     "lmr_move_order_threshold": {"value": 3,    "min": 1,    "max": 8,    "c_end": 0.5, "integer": True},
     "aspiration_window":        {"value": 50,   "min": 10,   "max": 200,  "c_end": 10,  "integer": True},
@@ -259,8 +259,10 @@ class SpsaController:
         return JobSpec(engines, self.book.take(size), self.book,
                        meta=dict(k=k, delta=delta, c=c, a=a, plus=plus, minus=minus))
 
+    # force single thread + 512 MB hash
     def variant(self, name, values):
-        return EngineSpec(name, self.engine.cmd, self.engine.args, {**self.engine.options, **values},
+        return EngineSpec(name, self.engine.cmd, self.engine.args, 
+                          {**self.engine.options, **values, "Hash": 512, "Threads": 1},
                           workdir=self.engine.workdir, pin_option=self.engine.pin_option)
 
     def on_pair_start(self, job, pair_no):

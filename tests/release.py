@@ -136,6 +136,8 @@ def _sprt_namespace(args, threads, params=None, tc=None, time=None, depth=None, 
         no_pin=args.no_pin,
         tb=args.tb,
         tbpieces=args.tbpieces,
+        engine_a_id=getattr(args, "prod_engine_id", None),
+        engine_b_id=getattr(args, "base_engine_id", None),
     )
 
 
@@ -221,7 +223,8 @@ def run_sts(args):
         time=args.sts_time,
         depth=args.sts_depth,
         sts=args.sts_files,
-        log_dir=STS_LOG_DIR
+        log_dir=STS_LOG_DIR,
+        engine_id=getattr(args, "dev_engine_id", None),
     )
 
     sts.main(sts_args)
@@ -237,7 +240,8 @@ def run_perft(args):
         engine=args.prod_engine, 
         stockfish=STOCKFISH, 
         positions=args.perft_positions,
-        depth=args.perft_depth
+        depth=args.perft_depth,
+        engine_id=getattr(args, "prod_engine_id", None),
     )
 
     perft.main(perft_args)
@@ -262,6 +266,85 @@ def run_tune(args):
     ] + (["--no-pin"] if args.no_pin else []))
 
     return spsa_tuner.main(tune_args)
+
+
+def _per_move_limit(tc=None, time=None, depth=None, nodes=None):
+    if tc is not None:
+        return f"time control {tc}"
+    if time is not None:
+        return f"{time:g} seconds/move"
+    if depth is not None:
+        return f"depth {depth}"
+    if nodes is not None:
+        return f"{nodes:,} nodes/move"
+    return "no per-move limit specified"
+
+
+def print_release_plan(args):
+    """Print the builds and tests this release invocation will run, before doing work."""
+    nnue = str(args.nnue_file.resolve()) if args.nnue_file else "CMake default for selected network mode"
+    print("\n============================")
+    print("RELEASE PLAN")
+    print("============================")
+    print(f"Builds: DEV and Prod, version {args.version}")
+    print(f"  Network: {'small' if args.small_net else 'big'}; weights: {nnue}")
+    print(f"  Outputs: {DEV_DIR} and {PROD_DIR}")
+    print(f"Register both builds in: {DB_PATH}")
+
+    planned = False
+    if args.perft:
+        planned = True
+        print(f"PERFT: Prod engine vs Stockfish; positions {args.perft_positions}; depth {args.perft_depth}; "
+              "uses all CPUs allowed by engine affinity")
+
+    if args.sprt:
+        planned = True
+        if args.sprt_gate:
+            print("SPRT: gated sequence against baseline")
+            print(f"  Gates: {', '.join(args.sprt_gates)}; threads: {', '.join(map(str, args.sprt_threads))}")
+            print(f"  Elo H0={args.elo0}, H1={args.elo1}; alpha={args.alpha}, beta={args.beta}; "
+                  f"game cap={args.sprt_games}")
+        else:
+            limit = _per_move_limit(args.sprt_tc, args.sprt_time, args.sprt_depth, args.sprt_nodes)
+            print(f"SPRT: Prod candidate vs {args.base_engine}; {limit}")
+            print(f"  Elo H0={args.elo0}, H1={args.elo1}; alpha={args.alpha}, beta={args.beta}; "
+                  f"game cap={args.sprt_games}")
+        print(f"  Baseline: {args.base_engine}; concurrency={args.concurrency}; "
+              f"pinned={not args.no_pin}")
+        print(f"  Threads: {', '.join(map(str, args.sprt_threads))}")
+        print(f"  Opening book: {args.opening_book}; depth={args.sprt_book_depth} plies")
+        if args.tb:
+            print(f"  Tablebases: {args.tb}; max pieces={args.tbpieces or 'engine default'}")
+
+    if args.sts_files:
+        planned = True
+        limit = f"{args.sts_depth} plies" if args.sts_depth is not None else f"{args.sts_time:g} ms/move"
+        print(f"STS: DEV engine; {limit}; input files/folders:")
+        for path in args.sts_files:
+            print(f"  {path}")
+
+    if args.tournament:
+        planned = True
+        print(f"Tournament: DEV candidate vs {args.tournament_engines} earlier DB engine(s); "
+              f"time controls={', '.join(args.tournament_tc)}; games/opponent/control={args.tournament_games}")
+        print(f"  concurrency={args.concurrency}; round robin={args.tournament_round_robin}; "
+              f"pinned={not args.no_pin}; opening book={args.opening_book}")
+        if args.tb:
+            print(f"  Tablebases: {args.tb}; max pieces={args.tbpieces or 'engine default'}")
+
+    if args.tune:
+        planned = True
+        print("Tuning: SPSA on DEV engine; 0:20+0.2; 10,000 pairs; concurrency=4")
+        print(f"  Then SPRT gates against {args.base_engine}: "
+              f"{', '.join(args.sprt_gates)}; threads: {', '.join(map(str, args.sprt_threads))}")
+        print(f"  Elo H0={args.elo0}, H1={args.elo1}; alpha={args.alpha}, beta={args.beta}; "
+              f"game cap={args.sprt_games}; SPRT concurrency={args.concurrency}; pinned={not args.no_pin}")
+        print("  Gate comparisons use the tuned candidate parameters.")
+        print(f"  Opening book: {args.opening_book}; depth={args.sprt_book_depth} plies")
+
+    if not planned:
+        print("Additional tests: none selected.")
+    print("============================\n")
 
 # ============================================================
 # Main
@@ -349,8 +432,7 @@ def build_parser():
 
 def main():
     args = build_parser().parse_args()
-
-    #args.engine = os.path.join(ENGINES_DIR, f"{args.version}.exe")
+    print_release_plan(args)
 
     cnxn = etl.connect_raw(DB_PATH)
 
@@ -365,7 +447,11 @@ def main():
     # Register both builds: each is its own engine (binary + net hash), with the
     # provenance written next to it by run_make and the options probed via UCI
     engine_id = etl.resolve_engine(cnxn, dev_exe, name=args.name, description=f"{args.description} (DEV build)")
-    etl.resolve_engine(cnxn, prod_exe, name=args.name, description=f"{args.description} (Prod build)")
+    args.dev_engine_id = engine_id
+    args.prod_engine_id = etl.resolve_engine(
+        cnxn, prod_exe, name=args.name, description=f"{args.description} (Prod build)")
+    if args.sprt or args.tune:
+        args.base_engine_id = etl.resolve_engine(cnxn, args.base_engine)
 
     # Checked before anything runs, not when the first multi-threaded SPRT starts
     if (args.sprt or args.tune) and max(args.sprt_threads) > 1:

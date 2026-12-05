@@ -30,12 +30,15 @@ environment recorded with every game) holds for all of them.
   and SPRT excludes its pair. fastchess's own `-use-affinity` is not used: on
   Windows it places engines with CPU sets, which this check cannot see.
 - **`--concurrency`** is how many games run at once (default: every physical
-  core but one, divided by `--threads`). Cores are filled P-cores first, then
-  E-cores spread over their L2 clusters. CPU 0 is left idle when its SMT sibling
-  is free. Only a request for more games than physical cores puts a second
-  game on P-cores' SMT siblings. `--threads N` (SPRT; the SMP ladder uses each
-  step's higher thread count) gives each game N CPUs of one core type and both
-  engines `Threads=N`. `--no-pin` leaves placement to the OS (macOS is never pinned).
+  core but one, divided by the larger of the two engine thread counts). Cores
+  are filled P-cores first, then E-cores spread over their L2 clusters. CPU 0
+  is left idle when its SMT sibling is free. Only requests for more games than
+  physical cores put a second game on P-cores' SMT siblings. `--threads N`
+  (SPRT; the SMP ladder uses each step's higher thread count) sets both engines
+  to N threads. SPRT also accepts
+  `--threads-a N` for the candidate and `--threads-b N` for the baseline; each
+  game gets enough CPUs of one core type for the higher count. `--no-pin` leaves
+  placement to the OS (macOS is never pinned).
 - **Concurrent runs never share CPUs.** A run claims its slots' CPUs with lock
   files in the per-user temp folder (`%TEMP%\san-jacinto-cpus` on Windows,
   `/tmp/san-jacinto-cpus-<uid>` on Linux; `utils/cpu_slots.py`), and CPUs
@@ -82,14 +85,17 @@ python -m tests.sprt --engine-a new.exe --engine-b base.exe --tc 10+0.1 --concur
 python -m tests.sprt --engine-a new.exe --engine-b new.exe --param r_nmp=4 --tc 10+0.1   # a parameter change
 python -m tests.sprt --engine-a new.exe --engine-b base.exe --nodes 20000 --no-db          # eval/NNUE change
 python -m tests.sprt --engine-a new.exe --engine-b base.exe --tc 10+0.1 --threads 4 --tb D:\syzygy
+python -m tests.sprt --engine-a new.exe --engine-b base.exe --tc 10+0.1 --threads-a 4 --threads-b 1
 python -m tests.sprt --retry-ingest logs/sprt_logs/<run>                                  # load kept telemetry
 ```
 
 Defaults: H0 Elo 0, H1 Elo 10, alpha = beta = 0.05, at most 1000 games, the book
 `bin/opening_books/8moves_v3.pgn` at 16 plies. `--param NAME=VALUE` sets a UCI
-option for the candidate only (a `Threads` value there gives the candidate its
-own thread count). A thread count an engine doesn't accept is refused before the
-run.
+option for the candidate only. `--threads-a` and `--threads-b` set the candidate
+and baseline search thread counts independently; absent side-specific values,
+both use `--threads` (default 1). Candidate `--param Threads=VALUE` remains
+supported as an alternative to `--threads-a`. A thread count an engine doesn't
+accept is refused before the run.
 
 Output:
 
@@ -117,9 +123,10 @@ Results go to `<results-dir>/<run>/` (`--results-dir`, default
 `logs/sprt_results`): `summary.json`, `stats.jsonl` (one snapshot per tested
 pair), `games.jsonl`, `games.pgn` (tagged with job, core type and CPU),
 `openings.json/csv`, `openings_by_family.csv`, `config.json`, `sprt.png` (with
-`--plot`) and, in `jobs/`, each job's fastchess command line and output, book and
-PGN. Results per opening also accumulate across runs in `opening_register.csv`
-in the parent of the results folder (`logs/opening_register.csv` by default).
+`--plot`; the live plot window closes automatically when the run finishes) and,
+in `jobs/`, each job's fastchess command line and output, book and PGN. Results
+per opening also accumulate across runs in `opening_register.csv` in the parent
+of the results folder (`logs/opening_register.csv` by default).
 
 The database upload (skip with `--no-db`; `--db` or `CHESS_RAW_DB` chooses the
 file, which must exist) happens only when the test ended normally, not after an
