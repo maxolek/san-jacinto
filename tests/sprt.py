@@ -502,6 +502,7 @@ def build_parser():
                    help="Concurrent games (default: every physical core but one, divided by the higher "
                         "engine thread count). "
                         "The runner pins each game to its own core(s): P-cores first, then E-cores")
+    c.add_argument("--no-pin", action="store_true", help="Leave the placement of games to the OS")
     c.add_argument("--threads", type=int, default=1,
                    help="Default search threads for both engines (option.Threads); overridden per side by "
                         "--threads-a/--threads-b; each pinned game gets enough cpus for the higher count")
@@ -509,7 +510,13 @@ def build_parser():
                    help="Candidate search threads (default: --threads, or candidate --param Threads)")
     c.add_argument("--threads-b", type=int, default=None, metavar="N",
                    help="Baseline search threads (default: --threads)")
-    c.add_argument("--no-pin", action="store_true", help="Leave the placement of games to the OS")
+    c.add_argument("--hash", type=int, default=512,
+                   help="MB Hash size for both engines (option.Hash); overridden per side by " \
+                   "--hash-a/--hash-b")
+    c.add_argument("--hash-a", type=int, default=None,
+                   help="Candidate TT hash.")
+    c.add_argument("--hash-b", type=int, default=None,
+                       help="Baseline TT hash.")
 
     b = p.add_argument_group("openings")
     b.add_argument("--book", default=PROJECT_ROOT / "bin" / "opening_books" / "8moves_v3.pgn",
@@ -576,6 +583,18 @@ def require_threads(engine, threads):
     if most is not None and most < threads:
         raise ValueError(f"{engine.name} accepts at most Threads={most}, not {threads}")
 
+def require_hash(engine, hash_size):
+    """Refuse a hash size the engine cannot accept."""
+    line = probe_uci(engine.cmd, engine.args)["options"].get("Hash")
+    if line is None:
+        raise ValueError(f"{engine.name} declares no Hash option")
+
+    found = re.search(r"\bmax\s+(\d+)", line)
+    if found and int(found.group(1)) < hash_size:
+        raise ValueError(
+            f"{engine.name} accepts at most Hash={int(found.group(1))}, "
+            f"not {hash_size}"
+        )
 
 def require_options(engine, values):
     """Refuse candidate options (--param) fastchess would skip with only a warning: an undeclared
@@ -620,6 +639,21 @@ def resolve_thread_counts(args, params):
     return threads_a, threads_b
 
 
+def resolve_hash_size(args, params):
+    """Resolve each engine's hash size, retaining --hash as the shared default"""
+    default_hash = args.hash or 512
+    param_hash = params.pop("Hash", None)
+    if args.hash_a is not None and param_hash is not None:
+        raise ValueError("use either --hash-a or candidate --param Hash, not both")
+    hash_a = args.hash_a if args.hash_a is not None else (
+        param_hash if param_hash is not None else default_hash)
+    hash_b = args.hash_b if args.hash_b is not None else default_hash 
+    hash_a, hash_b = int(hash_a), int(hash_b)
+    if min(hash_a, hash_b) < 0:
+        raise ValueError("hash size must be larger than 0")
+    return hash_a, hash_b
+    
+
 def main(args=None):
     args = resolve_args(args)
     if args.retry_ingest:
@@ -632,6 +666,8 @@ def main(args=None):
     threads_a, threads_b = resolve_thread_counts(args, params)
     args.threads_a, args.threads_b = threads_a, threads_b
     threads = max(threads_a, threads_b)
+    hash_a, hash_b = resolve_hash_size(args, params)
+    args.hash_a, args.hash_b = hash_a, hash_b
     # everything that can be refused is checked before cpus are claimed or folders created
     tc_args = tc_arguments(depth=args.depth, movetime=args.time, tc=args.tc, nodes=args.nodes)
     extra_args = ["-maxmoves", str(args.maxmoves)] + tb_args(args.tb, args.tbpieces)
@@ -639,11 +675,21 @@ def main(args=None):
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run_logs = Path(args.logroot).resolve() / run_id  # this run's engine logs only, one folder per side
 
-    def side_options(side, threads):
-        return {"log_dir": str(run_logs / side), "uci_logging": str(bool(args.log)).lower(), "Threads": threads}
-
-    candidate = EngineSpec.from_path("Candidate", args.engine_a, {**side_options("candidate", threads_a), **params})
-    baseline = EngineSpec.from_path("Baseline", args.engine_b, side_options("baseline", threads_b))
+    def side_options(side, threads, hash_size):
+        return {
+            "log_dir": str(run_logs / side),
+            "uci_logging": str(bool(args.log)).lower(),
+            "Threads": threads,
+            "Hash": hash_size
+        }
+    candidate = EngineSpec.from_path(
+        "Candidate", args.engine_a,
+        {**side_options("candidate", threads_a, hash_a), **params}
+    )
+    baseline = EngineSpec.from_path(
+        "Baseline", args.engine_b,
+        side_options("baseline", threads_b, hash_b)
+    )
     normalize_legacy_check_defaults(candidate)
     normalize_legacy_check_defaults(baseline)
     candidate.resolve()
@@ -654,6 +700,8 @@ def main(args=None):
     for engine, count in ((candidate, threads_a), (baseline, threads_b)):
         if count > 1:
             require_threads(engine, count)
+    for engine, size in ((candidate, hash_a), (baseline, hash_b)):
+        require_hash(engine, size)
     book = OpeningBook(args.book, plies=args.book_depth, seed=args.seed)
 
     slots = plan_slots(concurrency=args.concurrency, threads=threads, pin=not args.no_pin)
@@ -680,6 +728,7 @@ def _run(args, slots, candidate, baseline, book, fastchess, tc_args, extra_args,
     meta = dict(run=run_dir.name, candidate=args.engine_a, baseline=args.engine_b,
                 time_control=limit_label(**limit), threads=threads,
                 engine_threads={"candidate": candidate.options["Threads"], "baseline": baseline.options["Threads"]},
+                engine_hash={"candidate": candidate.options["Hash"], "baseline": baseline.options["Hash"]},
                 fastchess=fastchess,
                 machine=machine, slots=[vars(s) | {"label": s.label} for s in slots],
                 pinning={e.name: (f"Affinity option + {mask}" if e.pin_option and pinned else
@@ -691,8 +740,9 @@ def _run(args, slots, candidate, baseline, book, fastchess, tc_args, extra_args,
     print_line(f"[SPRT] H0 Elo {args.elo0:+g}  H1 Elo {args.elo1:+g}  alpha {args.alpha}  beta {args.beta}  "
                f"max {args.max_games:,} games  {meta['time_control']}"
                + (f"  {threads} threads" if threads_a == threads_b and threads > 1 else
-                  f"  Candidate Threads={threads_a}, Baseline Threads={threads_b}"
-                  if threads_a != threads_b else ""))
+                  f"  Candidate Threads={threads_a}, Baseline Threads={threads_b}")
+               + (f"  Candidate Hash={args.hash_a}, Baseline Hash={args.hash_b}MB; ")
+    )
     print_line(f"[SPRT] book {Path(args.book).name}: {len(book):,} openings, {args.book_depth} plies, seed {book.seed}")
     print_line(f"[SPRT] machine {machine['cpu_model']}; {machine['topology']}; power {machine['power_source'] or '?'}")
     print_line(f"[SPRT] {describe_slots(slots)}")

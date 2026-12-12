@@ -6,7 +6,11 @@ not using --game runs each position in isolation (cold) and clears the TT betwee
 
 Usage:
     py -m tests.compare --engines engines/0.1.0.exe engines/0.2.2.exe --time 1
+    py -m tests.compare --engines engines/0.1.0.exe engines/0.2.2.exe --time 1 --threads 4
     py -m tests.compare --engines engines/0.1.0.exe engines/0.2.2.exe --time 1 --game bin/test_positions/bench_game.txt --side 0
+
+Each comparison runs only with Threads=1 by default.
+Use --threads N to also run a multithreaded comparison with N threads.
 """
 
 import subprocess
@@ -81,6 +85,14 @@ STAT_PATTERNS = {
 }
 
 
+def thread_runs_for(multi_threads: int | None) -> list[tuple[int, str]]:
+    """Always compare single-threaded; add an SMP run only when requested."""
+    runs = [(1, "Single-threaded (1 thread)")]
+    if multi_threads is not None:
+        runs.append((multi_threads, f"Multi-threaded ({multi_threads} threads)"))
+    return runs
+
+
 def parse_dumpstats(output: str) -> dict:
     stats = {}
     for key, pattern in STAT_PATTERNS.items():
@@ -118,7 +130,9 @@ def collect_dumpstats(proc, movetime: int) -> dict:
     return parse_dumpstats("".join(dump_output))
 
 
-def run_cold(engine_path: str, position: str, movetime: int, depth: int, runs: int) -> list[dict]:
+def run_cold(
+    engine_path: str, position: str, movetime: int, depth: int, runs: int, threads: int
+) -> list[dict]:
     """Fresh engine per search — cold TT."""
     results = []
     for _ in range(runs):
@@ -128,7 +142,7 @@ def run_cold(engine_path: str, position: str, movetime: int, depth: int, runs: i
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, text=True,
             )
-            proc.stdin.write("uci\nisready\n")
+            proc.stdin.write(f"uci\nsetoption name Threads value {threads}\nisready\n")
             proc.stdin.flush()
             # wait for readyok
             start = time.time()
@@ -151,7 +165,9 @@ def run_cold(engine_path: str, position: str, movetime: int, depth: int, runs: i
     return results
 
 
-def run_warm(engine_path: str, moves: list[str], movetime: int, depth: int, side: int) -> list[dict]:
+def run_warm(
+    engine_path: str, moves: list[str], movetime: int, depth: int, side: int, threads: int
+) -> list[dict]:
     """Single engine process, TT persists across positions."""
     results = []
     try:
@@ -171,6 +187,7 @@ def run_warm(engine_path: str, moves: list[str], movetime: int, depth: int, side
                 if token in proc.stdout.readline():
                     return
         send("uci"); wait_for("uciok")
+        send(f"setoption name Threads value {threads}")
         send("isready"); wait_for("readyok")
 
         played = []
@@ -278,6 +295,7 @@ if __name__ == "__main__":
     movetime_ms = MOVETIME_MS
     depth       = DEPTH
     runs        = RUNS_PER_POS
+    multi_threads = None
     game_path   = None
     side        = 0
     positions   = POSITIONS
@@ -302,6 +320,13 @@ if __name__ == "__main__":
         idx = sys.argv.index("--runs")
         runs = int(sys.argv[idx+1])
 
+    if "--threads" in sys.argv:
+        idx = sys.argv.index("--threads")
+        multi_threads = int(sys.argv[idx+1])
+        if multi_threads <= 1:
+            print("--threads must be greater than 1; the single-thread run is always Threads=1")
+            sys.exit(2)
+
     if "--game" in sys.argv:
         idx = sys.argv.index("--game")
         game_path = "bin/test_positions/bench_game.txt"
@@ -324,28 +349,45 @@ if __name__ == "__main__":
                 else:
                     positions.append((line, line[:40]))
 
-    print(f"Engines: {[e.split('/')[-1] for e in engines]} | Time: {movetime_ms}{"ms" if movetime_ms else ""} | Depth: {depth}")
+    thread_runs = thread_runs_for(multi_threads)
+    thread_counts = " and ".join(str(threads) for threads, _ in thread_runs)
+    print(
+        f"Engines: {[e.split('/')[-1] for e in engines]} | "
+        f"Time: {movetime_ms}{'ms' if movetime_ms else ''} | Depth: {depth} | "
+        f"Thread runs: {thread_counts}"
+    )
 
     if game_path: # warm TT
         moves = load_game_moves(game_path)
         print(f"Game: {len(moves)} moves, side={'white' if side==0 else 'black'}\n")
 
-        all_results = {}
-        for engine in engines:
-            name = engine.split("/")[-1].replace(".exe", "")
-            print(f"Running {name}...")
-            all_results[engine] = run_warm(engine, moves, movetime_ms, depth, side)
-
-        print_comparison(all_results, engines, f"Warm TT — avg over {len(all_results[engines[0]])} positions")
-
-    else:  # cold
-        for pos_fen, pos_name in positions:
+        for threads, run_label in thread_runs:
             all_results = {}
             for engine in engines:
                 name = engine.split("/")[-1].replace(".exe", "")
-                print(f"  {name} | {pos_name}...", end="\r")
-                all_results[engine] = run_cold(engine, pos_fen, movetime_ms, depth, runs)
-            print_comparison(all_results, engines, f"Cold TT — {pos_name}")
+                print(f"Running {name} | {run_label}...")
+                all_results[engine] = run_warm(
+                    engine, moves, movetime_ms, depth, side, threads
+                )
+
+            print_comparison(
+                all_results, engines,
+                f"Warm TT — {run_label} — avg over {len(all_results[engines[0]])} positions",
+            )
+
+    else:  # cold
+        for pos_fen, pos_name in positions:
+            for threads, run_label in thread_runs:
+                all_results = {}
+                for engine in engines:
+                    name = engine.split("/")[-1].replace(".exe", "")
+                    print(f"  {name} | {pos_name} | {run_label}...", end="\r")
+                    all_results[engine] = run_cold(
+                        engine, pos_fen, movetime_ms, depth, runs, threads
+                    )
+                print_comparison(
+                    all_results, engines, f"Cold TT — {pos_name} — {run_label}"
+                )
 
         # aggregate cold summary
         print(f"\n{'='*80}")

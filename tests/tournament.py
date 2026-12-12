@@ -192,11 +192,14 @@ def get_engines_by_names(cnxn, names):
 
 
 def engine_names(opponents):
-    """fastchess names: Candidate, then v<version> (with #<id> when two builds share a version)."""
+    """Fastchess names: Candidate, then opponent names."""
     versions = [o["version"] for o in opponents]
-    return ["Candidate"] + [f"v{o['version']}" + (f"#{o['id']}" if versions.count(o["version"]) > 1 else "")
-                            for o in opponents]
 
+    return ["Candidate"] + [
+        (f"v{o['version']}" if o["version"][0].isdigit() else o["version"])
+        + (f"#{o['id']}" if versions.count(o["version"]) > 1 else "")
+        for o in opponents
+    ]
 
 def pairs_per_pairing(games):
     """Opening pairs each pairing plays for `games` games: whole pairs (rounded up), at least one."""
@@ -332,6 +335,8 @@ def run_tournament(args, cnxn, engine_id):
     concurrency = getattr(args, "concurrency", None)
     round_robin = getattr(args, "round_robin", False)
     log = bool(getattr(args, "log", False))
+    engine_threads = getattr(args, "threads", None)
+    engine_hash = getattr(args, "hash", None)
     extra = ["-maxmoves", str(MAX_MOVES)] + tb_args(getattr(args, "tb", None), getattr(args, "tbpieces", None))
 
     if len(listed_opponents) == 0:
@@ -379,9 +384,22 @@ def run_tournament(args, cnxn, engine_id):
         print(f"\n[TOURNAMENT] === {actual_cat.upper()} (tc={tc}) ===")
         print(f"[TOURNAMENT] Running: tc={tc}, {len(opponents)} opponents, {2 * pairs} games per pairing, "
               f"{'round robin' if round_robin else 'gauntlet'}")
-        engines = [EngineSpec.from_path(name, path, {"log_dir": str(run_logs / name),
-                                                     "uci_logging": str(log).lower()})
-                   for name, path in paths.items()]
+        
+        engines = []
+        for name, path in paths.items():
+            options = {
+                "log_dir": str(run_logs / name),
+                "uci_logging": str(log).lower(),
+            }
+
+            if engine_threads is not None:
+                options["Threads"] = str(engine_threads)
+
+            if engine_hash is not None:
+                options["Hash"] = str(engine_hash)
+
+            engines.append(EngineSpec.from_path(name, path, options))
+
         pairings = make_pairings(engines, pairs, round_robin)
         meta = dict(tournament=stamp, category=actual_cat, time_control=tc, round_robin=round_robin,
                     games_per_pairing=2 * pairs, book_seed=book.seed, engine_logs=str(run_logs) if log else None,
@@ -440,6 +458,14 @@ def main(argv=None):
     parser.add_argument("--n_engines", type=int, default=3,
                         help="Number of earlier versions to play (one build each; the candidate's version is skipped)")
     parser.add_argument("--first_engine", action="store_true", help="Also play the first registered version")
+    parser.add_argument(
+        "--threads", type=int, default=None,
+        help="UCI search threads per engine (default: engine's configured/default value)"
+    )
+    parser.add_argument(
+        "--hash", dest="hash_mb", type=int, default=None,
+        help="UCI Hash table size per engine in MB (default: engine's configured/default value)"
+    )
     parser.add_argument("--tc", nargs="+", default=["blitz"],
                         help="Time controls to run. Accepts category names "
                              "(ultra_fast, bullet, blitz, rapid, classical), which "
@@ -479,6 +505,10 @@ def main(argv=None):
         return etl.retry_ingest(args.retry_ingest)
     if not args.engine:
         parser.error("--engine is required")
+    if args.threads is not None and args.threads < 1:
+        parser.error("--threads must be at least 1")
+    if args.hash_mb is not None and args.hash_mb < 1:
+        parser.error("--hash must be at least 1 MB")
 
     # Validate --tc entries up front: either a known category name, or a
     # parseable explicit tc string (e.g. "15+0.15", "1:00+0.6").
@@ -518,6 +548,8 @@ def main(argv=None):
             log=getattr(args, "log", False),
             results_dir=getattr(args, "results_dir", RESULTS_DIR),
             logroot=getattr(args, "logroot", TOURNAMENT_LOG_DIR),
+            threads=args.threads,
+            hash=args.hash_mb,
         )
 
         return run_tournament(ns, cnxn, engine_id)
