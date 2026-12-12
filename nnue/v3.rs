@@ -78,12 +78,30 @@ fn main() {
     let l2_size = env_usize("L2", 16);
     let l3_size = env_usize("L3", 32);
 
-    let qa_16: i16 = env_i16("QA", 127);
-    let qa_32: i32 = env_i32("QA", 127);
+    let qa_16: i16 = env_i16("QA", 255);
+    let qa_32: i32 = env_i32("QA", 255);
     let qb_16: i16 = env_i16("QB", 64);
     let qb_32: i32 = env_i32("QB", 64);
     let qc_16: i16 = env_i16("QC", 64);
     let qc_32: i32 = env_i32("QC", 64);
+    assert_eq!(l1_size, 1024, "THL1/THQ1 require L1=1024");
+    assert_eq!(l2_size, 16, "THL1/THQ1 require L2=16");
+    assert_eq!(l3_size, 32, "THL1/THQ1 require L3=32");
+    assert!(
+        qa_32 == 127 || qa_32 == 255,
+        "QA must be 127 for THL1 or 255 for THQ1"
+    );
+    assert_eq!(i32::from(qa_16), qa_32, "QA must fit the exported tensor type");
+    assert_eq!(qb_16, 64, "THL1/THQ1 require QB=64");
+    assert_eq!(qb_32, 64, "THL1/THQ1 require QB=64");
+    assert_eq!(qc_16, 64, "THL1/THQ1 require QC=64");
+    assert_eq!(qc_32, 64, "THL1/THQ1 require QC=64");
+    let qp_shift = qa_32 == 255;
+    let pairwise_scale = if qp_shift {
+        (qa_32 * qa_32) >> 9
+    } else {
+        qa_32
+    };
 
     let initial_lr          = env_f32("lr_start", 0.001);
     let final_lr            = env_f32("lr_final", initial_lr * 0.3f32.powi(5));
@@ -133,28 +151,36 @@ fn main() {
         9, 9, 9, 9,
     ];
 
+    // Every v3 export is explicitly tagged so the engine can select its scale.
+    let format_header = if qp_shift {
+        [b'T', b'H', b'Q', b'1']
+    } else {
+        [b'T', b'H', b'L', b'1']
+    };
+    let mut saved_format = vec![SavedFormat::custom(format_header)];
+    saved_format.extend([
+        SavedFormat::id("l0w")
+            .transform(|store, weights| {
+                let factoriser = store.get("l0f").values.f32().repeat(NUM_INPUT_BUCKETS);
+                weights.into_iter().zip(factoriser).map(|(a, b)| a + b).collect()
+            })
+            .round()
+            .quantise::<i16>(qa_16),
+        SavedFormat::id("l0b").round().quantise::<i16>(qa_16),
+        SavedFormat::id("l1w").round().quantise::<i8>(qb_16),
+        SavedFormat::id("l1b").round().quantise::<i32>(pairwise_scale * qb_32),
+        SavedFormat::id("l2w").round().quantise::<i8>(qc_16),
+        SavedFormat::id("l2b").round().quantise::<i32>(pairwise_scale * qb_32 * qc_32),
+        SavedFormat::id("l3w").round().quantise::<i8>(qc_16),
+        SavedFormat::id("l3b").round().quantise::<i32>(pairwise_scale * qb_32 * qc_32 * qc_32),
+    ]);
 
     let mut trainer = ValueTrainerBuilder::default()
         .dual_perspective()
         .optimiser(AdamW)
         .inputs(ChessBucketsMirrored::new(BUCKET_LAYOUT))
         .output_buckets(MaterialCount::<NUM_OUTPUT_BUCKETS>)
-        .save_format(&[
-            SavedFormat::id("l0w")
-                .transform(|store, weights| {
-                    let factoriser = store.get("l0f").values.f32().repeat(NUM_INPUT_BUCKETS);
-                    weights.into_iter().zip(factoriser).map(|(a, b)| a + b).collect()
-                })
-                .round()
-                .quantise::<i16>(qa_16),
-            SavedFormat::id("l0b").round().quantise::<i16>(qa_16),
-            SavedFormat::id("l1w").round().quantise::<i8>(qb_16),
-            SavedFormat::id("l1b").round().quantise::<i32>(qa_32 * qb_32),
-            SavedFormat::id("l2w").round().quantise::<i8>(qc_16),
-            SavedFormat::id("l2b").round().quantise::<i32>(qa_32 * qb_32 * qc_32),
-            SavedFormat::id("l3w").round().quantise::<i8>(qc_16),
-            SavedFormat::id("l3b").round().quantise::<i32>(qa_32 * qb_32 * qc_32 * qc_32),
-        ])
+        .save_format(&saved_format)
         .loss_fn(|output, target| output.sigmoid().squared_error(target))
         .build(|builder, stm_inputs, ntm_inputs, output_buckets| {
             let l0f = builder.new_weights("l0f", Shape::new(l1_size, 768), InitSettings::Zeroed);

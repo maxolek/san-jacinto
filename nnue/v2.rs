@@ -72,6 +72,9 @@ fn main() {
 
     let qa: i16 = env_i16("QA", 255);
     let qb: i16 = env_i16("QB", 64);
+    assert_eq!(l1_size, 1024, "THS1 small nets require L1=1024");
+    assert_eq!(qa, 255, "THS1 small nets require QA=255");
+    assert_eq!(qb, 64, "THS1 small nets require QB=64");
 
     let initial_lr          = env_f32("lr_start", 0.001);
     let final_lr            = env_f32("lr_final", initial_lr * 0.3f32.powi(5));
@@ -92,7 +95,15 @@ fn main() {
     let net_id              = env_string("net_id", "1024x16x32_25wdl");
     let output_dir          = env_string("output_dir", "checkpoints");
     let train_path          = env_string("train_data", "data/T60T70wIsRightFarseer.binpack");
-    let val_path            = env_string("val_data", "data/test80-2023-12-dec-2tb7p.min-v2.v6.binpack");
+    let val_path            = env_string("val_data", "F:/training_data/validation_sets/fishpack32.binpack");
+    let val_10m_path = env_string(
+        "val_data_10m",
+        "F:/training_data/validation_sets/fishpack32_10m_filtered.binpack",
+    );
+    let val_100m_path = env_string(
+        "val_data_100m",
+        "F:/training_data/validation_sets/fishpack32_100m_filtered.binpack",
+    );
 
     let _save_rate          = env_usize("save_rate", 10);
     let _batch_size         = env_usize("batch_size", 16_384);
@@ -120,6 +131,7 @@ fn main() {
         .inputs(ChessBucketsMirrored::new(BUCKET_LAYOUT))
         .output_buckets(MaterialCount::<NUM_OUTPUT_BUCKETS>)
         .save_format(&[
+            SavedFormat::custom([b'T', b'H', b'S', b'1']),
             SavedFormat::id("l0w")
                 .transform(|store, weights| {
                     let factoriser = store.get("l0f").values.f32().repeat(NUM_INPUT_BUCKETS);
@@ -200,13 +212,9 @@ fn main() {
             train_filter,
         );
 
-    let val_loader =
-        SfBinpackLoader::new(
-            &val_path,
-            256,
-            _threads,
-            train_filter,
-        );
+    let val_10m_loader = SfBinpackLoader::new(&val_10m_path, 256, _threads, val_filter);
+    let val_100m_loader = SfBinpackLoader::new(&val_100m_path, 256, _threads, val_filter);
+    let val_full_loader = SfBinpackLoader::new(&val_path, 256, _threads, train_filter);
 
     // ========================================================
     // Trainer settings
@@ -214,7 +222,23 @@ fn main() {
 
     let settings = LocalSettings {
         threads: _threads,
-        validation_sets: vec![TestDataset::at(&val_path).freq(0)],
+        validation_sets: vec![
+            TestDataset::at(&val_10m_path)
+                .freq(0)
+                .every_superbatches(1)
+                .named("10M / every superbatch", "10m")
+                .also_write_legacy_log(true),
+            TestDataset::at(&val_100m_path)
+                .freq(0)
+                .every_superbatches(10)
+                .named("100M / every 10 superbatches", "100m")
+                .also_write_legacy_log(false),
+            TestDataset::at(&val_path)
+                .freq(0)
+                .every_superbatches(100)
+                .named("Full / every 100 superbatches", "full")
+                .also_write_legacy_log(false),
+        ],
         output_directory: &output_dir,
         batch_queue_size: 64,
     };
@@ -241,7 +265,7 @@ fn main() {
         &schedule,
         &settings,
         &train_loader,
-        &[val_loader],
+        &[val_10m_loader, val_100m_loader, val_full_loader],
     );
 
 }

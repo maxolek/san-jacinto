@@ -201,7 +201,7 @@ def build_plot_config(args, train_data, val_data, final_superbatch):
         l2=args.L2 if args.L2 is not None else 16,
         l3=args.L3 if args.L3 is not None else 32,
 
-        qa=args.QA if args.QA is not None else 127,
+        qa=args.QA if args.QA is not None else 255,
         qb=args.QB if args.QB is not None else 64,
         qc=args.QC if args.QC is not None else 64,
     )
@@ -782,7 +782,8 @@ def main() -> int:
     p.add_argument("--L3", type=int, default=None)
 
     # quantisation params
-    p.add_argument("--QA", type=int, default=None)
+    p.add_argument("--QA", type=int, default=None,
+                   help="feature-transformer quantisation (v2/v3 default: 255; use 127 for legacy THL1)")
     p.add_argument("--QB", type=int, default=None)
     p.add_argument("--QC", type=int, default=None)
 

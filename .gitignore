@@ -32,3 +32,4 @@ data/dashboard/public/data/
 
 # bin files (too large)
 bin/opening_books/UHO_Lichess_4852_v1.epd
+bin/*.binpack
