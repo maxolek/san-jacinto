@@ -152,6 +152,39 @@ transaction opens, so other programs' writes don't wait for the matching. Loaded
 logs are deleted. If loading fails, they
 are kept: load them later with `--retry-ingest <logroot>/<run>`.
 
+## Profile-guided optimization (`python -m tuning.pgo`)
+
+`tuning.pgo` runs the GCC PGO cycle for Tomahawk: it builds an uninstrumented
+control and an instrumented engine with the same source and NNUE file, plays
+fixed-depth self-play games from the opening book, rebuilds the instrumented
+build with the collected profile, then runs an SPRT. Only one instrumented
+engine runs at a time while counters are collected. The PGO build directory is
+kept unchanged between generation and use so GCC can find its profile data.
+
+From the San Jacinto root:
+
+```powershell
+py -m tuning.pgo --evalfile "C:\path\to\compatible-network.bin" `
+  --profile-depth 12 --sprt-tc 10+0.1
+```
+
+By default, the final SPRT compares the PGO binary against the unprofiled
+control built from the same source and network. Pass `--baseline PATH` to
+compare against a different engine. The run's build trees, GCC profile
+counters, self-play games, and SPRT results are retained under
+`logs/pgo_runs/`; the final executable is also placed in Tomahawk's
+`engines/prod/` directory. SPRT results are not uploaded to the database unless
+`--sprt-store-db` is passed.
+
+Requirements: GCC/G++, CMake, fastchess, the configured opening book, and a
+compatible NNUE file. `--small-net` selects the small-network build. The
+default profile workload is 1000 opening pairs (2000 games) at depth 12 with
+four engine threads; the final SPRT also defaults to four threads. Adjust these
+settings to match the intended workload. The profile match itself runs one
+game at a time so only one instrumented process writes GCC counters. PGO is
+compiler feedback, not a hotspot report, and the instrumented engine's speed
+is not a performance result.
+
 ## Strength against Stockfish (`python -m tests.strength_estimator`)
 
 ```powershell

@@ -101,6 +101,15 @@ class TrainOrchestration(unittest.TestCase):
     def records(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
+    def test_plot_quantisation_defaults_to_modern_qa_and_allows_legacy_override(self):
+        args = argparse.Namespace(
+            lr_start=None, lr_final=None, batch_size=None, batches=None, threads=None,
+            net_id="net", L1=None, L2=None, L3=None, QA=None, QB=None, QC=None,
+        )
+        self.assertEqual(train.build_plot_config(args, "train", None, 1).qa, 255)
+        args.QA = 127
+        self.assertEqual(train.build_plot_config(args, "train", None, 1).qa, 127)
+
     def test_curriculum_chains_checkpoints_and_global_schedules(self):
         code = self.run_main("--train-data", str(self.dir / "a.binpack"), str(self.dir / "b.binpack"),
                              "--superbatches", "3", "2", "--val-data", str(self.dir / "val.binpack"),
@@ -220,8 +229,9 @@ class TrainOrchestration(unittest.TestCase):
         for example in ("v2", "v3"):
             with self.subTest(example=example):
                 defaults = train.script_defaults(example)
-                for key, kind in (("wdl_start", float), ("wdl_end", float), ("net_id", str)):
+                for key, kind in (("wdl_start", float), ("wdl_end", float), ("net_id", str), ("QA", int)):
                     self.assertIsInstance(defaults.get(key), kind, f"nnue/{example}.rs: literal default of {key}")
+                self.assertEqual(defaults["QA"], 255)
                 code = self.run_main("--train-data", str(self.dir / "a.binpack"), "--superbatches", "2",
                                      example=example, net_id=None)
                 self.assertEqual(code, 0)
