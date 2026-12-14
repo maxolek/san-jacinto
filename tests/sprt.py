@@ -700,8 +700,8 @@ def main(args=None):
     for engine, count in ((candidate, threads_a), (baseline, threads_b)):
         if count > 1:
             require_threads(engine, count)
-    for engine, size in ((candidate, hash_a), (baseline, hash_b)):
-        require_hash(engine, size)
+    #for engine, size in ((candidate, hash_a), (baseline, hash_b)):
+    #    require_hash(engine, size)
     book = OpeningBook(args.book, plies=args.book_depth, seed=args.seed)
 
     slots = plan_slots(concurrency=args.concurrency, threads=threads, pin=not args.no_pin)

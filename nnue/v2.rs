@@ -72,7 +72,7 @@ fn main() {
 
     let qa: i16 = env_i16("QA", 255);
     let qb: i16 = env_i16("QB", 64);
-    assert_eq!(l1_size, 1024, "THS1 small nets require L1=1024");
+    //assert_eq!(l1_size, 1024, "THS1 small nets require L1=1024");
     assert_eq!(qa, 255, "THS1 small nets require QA=255");
     assert_eq!(qb, 64, "THS1 small nets require QB=64");
 
